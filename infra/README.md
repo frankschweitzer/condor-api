@@ -58,7 +58,7 @@ terraform init -migrate-state -backend-config="bucket=$TF_STATE_BUCKET"
 rm terraform.tfstate terraform.tfstate.backup   # now stored in GCS
 ```
 
-Commit `backend.tf` and `.terraform.lock.hcl` afterwards.
+Commit `backend.tf` afterwards (the `.terraform.lock.hcl` files are already committed).
 
 ## Day to day (dev or prod)
 
