@@ -1,8 +1,0 @@
-# Copy to backend.tf after the first `terraform apply` creates the state
-# bucket, then run:
-#   terraform init -migrate-state -backend-config="bucket=$TF_STATE_BUCKET"
-terraform {
-  backend "gcs" {
-    prefix = "bootstrap"
-  }
-}

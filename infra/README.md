@@ -35,35 +35,56 @@ gcloud auth login
 gcloud auth application-default login
 ```
 
-## Bootstrap (once)
+## Current environment
 
-The bootstrap creates the bucket that will hold its own state, so its first apply uses local state and then migrates.
+The bootstrap has been applied. Its state is in the bucket, like every other root module's.
+
+| Thing        | Value                      |
+| ------------ | -------------------------- |
+| Dev project  | `condor-dev-0fa3`          |
+| Prod project | `condor-prod-0fa3`         |
+| State bucket | `condor-prod-0fa3-tfstate` |
+
+## Bootstrap
+
+### Changing it (normal case)
 
 ```bash
 cd infra/bootstrap
-cp terraform.tfvars.example terraform.tfvars   # fill in billing_account (and org/folder if any)
-terraform init
+cp terraform.tfvars.example terraform.tfvars   # fill in billing_account and quota_project
+terraform init -backend-config="bucket=condor-prod-0fa3-tfstate"
 terraform plan
 terraform apply
 ```
 
-Budgets use the Billing Budgets API, which needs a quota project when you run with user credentials. If the budget step fails with a quota-project error, set `quota_project` in `terraform.tfvars` to the new prod project ID (`terraform output project_ids`) and apply again.
+### Quota project
 
-Then move bootstrap state into the bucket:
+With user credentials, Google bills API calls to a "quota project", which must already exist. `quota_project` (an existing project, `condor-514822` today) is used for every bootstrap call, so it needs these APIs enabled (all free):
 
 ```bash
-export TF_STATE_BUCKET="$(terraform output -raw state_bucket)"
-cp backend.tf.example backend.tf
-terraform init -migrate-state -backend-config="bucket=$TF_STATE_BUCKET"
-rm terraform.tfstate terraform.tfstate.backup   # now stored in GCS
+gcloud services enable cloudresourcemanager.googleapis.com cloudbilling.googleapis.com \
+  billingbudgets.googleapis.com serviceusage.googleapis.com storage.googleapis.com \
+  --project <quota_project>
 ```
 
-Commit `backend.tf` afterwards (the `.terraform.lock.hcl` files are already committed).
+### From scratch (only if the bucket does not exist)
+
+The bootstrap creates the bucket that holds its own state, so the first apply uses local state and then migrates:
+
+```bash
+cd infra/bootstrap
+mv backend.tf backend.tf.off                   # first apply runs with local state
+terraform init && terraform apply
+export TF_STATE_BUCKET="$(terraform output -raw state_bucket)"
+mv backend.tf.off backend.tf
+terraform init -migrate-state -backend-config="bucket=$TF_STATE_BUCKET"
+terraform plan                                 # expect "No changes", then remove the local terraform.tfstate*
+```
 
 ## Day to day (dev or prod)
 
 ```bash
-export TF_STATE_BUCKET=condor-prod-<suffix>-tfstate
+export TF_STATE_BUCKET=condor-prod-0fa3-tfstate
 export TF_VAR_state_bucket="$TF_STATE_BUCKET"
 
 cd infra/envs/dev                     # or infra/envs/prod
