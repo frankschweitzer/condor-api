@@ -107,9 +107,14 @@ describe('membership and affiliation schemas', () => {
     expect(caddieAffiliationInsertSchema.safeParse({ ...a, suggestedRateCents: 1.5 }).success).toBe(
       false,
     );
-    expect(caddieAffiliationInsertSchema.safeParse({ caddieId: uuid, clubId: uuid }).success).toBe(
-      false,
-    );
+    // Rate is optional: a caddie can apply first and set it later.
+    expect(caddieAffiliationInsertSchema.parse({ caddieId: uuid, clubId: uuid })).toEqual({
+      caddieId: uuid,
+      clubId: uuid,
+    });
+    expect(caddieAffiliationUpdateSchema.parse({ suggestedRateCents: null })).toEqual({
+      suggestedRateCents: null,
+    });
     expect(caddieAffiliationInsertSchema.safeParse({ ...a, status: 'active' }).success).toBe(false);
     expect(caddieAffiliationUpdateSchema.parse({ status: 'approved', level: 'honor' })).toEqual({
       status: 'approved',

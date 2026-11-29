@@ -7,7 +7,7 @@ CREATE TABLE "caddie_affiliations" (
 	"club_id" uuid NOT NULL,
 	"level" text,
 	"status" "caddie_affiliation_status" DEFAULT 'pending' NOT NULL,
-	"suggested_rate_cents" integer NOT NULL,
+	"suggested_rate_cents" integer,
 	"loops_completed" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,

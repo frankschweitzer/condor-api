@@ -164,14 +164,19 @@ describe('caddie_affiliations', () => {
     });
   });
 
-  it('requires a suggested rate', async () => {
+  it('lets a caddie apply before setting a rate', async () => {
     const [caddie, club] = [await newCaddie(), await newClub()];
-    const err = await pgError(
-      testDb.db.execute(
-        sql`insert into caddie_affiliations (caddie_id, club_id) values (${caddie.id}, ${club.id})`,
-      ),
-    );
-    expect(err.code).toBe('23502');
+    const [a] = await testDb.db
+      .insert(caddieAffiliations)
+      .values({ caddieId: caddie.id, clubId: club.id })
+      .returning();
+    expect(a!.suggestedRateCents).toBeNull();
+    const [updated] = await testDb.db
+      .update(caddieAffiliations)
+      .set({ suggestedRateCents: 11000 })
+      .where(eq(caddieAffiliations.id, a!.id))
+      .returning();
+    expect(updated!.suggestedRateCents).toBe(11000);
   });
 
   it('rejects negative rates and loop counts', async () => {

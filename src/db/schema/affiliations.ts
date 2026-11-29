@@ -28,8 +28,8 @@ export const caddieAffiliations = pgTable(
       .references(() => clubs.id, { onDelete: 'restrict' }),
     level: text(), // club-defined, e.g. A, B, honor
     status: caddieAffiliationStatus().notNull().default('pending'),
-    // Set by the caddie, per club. Shown to golfers before they request.
-    suggestedRateCents: integer().notNull(),
+    // Set by the caddie, per club (may come after applying). Shown to golfers before they request.
+    suggestedRateCents: integer(), // null until the caddie sets one
     loopsCompleted: integer().notNull().default(0),
     ...timestamps,
   },

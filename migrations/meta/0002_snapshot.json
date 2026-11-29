@@ -1,5 +1,5 @@
 {
-  "id": "236a5e55-0177-4daf-a36d-69e13deb526b",
+  "id": "010b6a3a-a911-4ee6-aa22-3d97365bd2cc",
   "prevId": "0d096863-668f-46de-a7f0-d609194cd2dd",
   "version": "7",
   "dialect": "postgresql",
@@ -45,7 +45,7 @@
           "name": "suggested_rate_cents",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "loops_completed": {
           "name": "loops_completed",
