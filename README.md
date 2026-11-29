@@ -5,36 +5,69 @@ Backend API for Condor — caddie matching for private clubs. TypeScript + Expre
 ## Requirements
 
 - Node 22 (see `.nvmrc`)
-- Docker (for container builds)
+- Docker (local Postgres via Docker Compose, and container builds)
 
 ## Getting started
 
 ```bash
 npm install
-cp .env.example .env   # optional; every var has a default
+cp .env.example .env   # optional; every var has a default outside production
+npm run db:up          # start local Postgres (docker compose up -d --wait)
+npm run db:migrate     # apply migrations
 npm run dev            # http://localhost:8080/healthz
+npm test               # needs Postgres running (db:up)
 ```
+
+## Database
+
+PostgreSQL via [Drizzle ORM](https://orm.drizzle.team). Locally it runs in Docker Compose (`docker-compose.yml`, Postgres 17 to match Cloud SQL) on `localhost:5432`, user/password/db `condor`. Set `POSTGRES_PORT` if 5432 is taken, and point `DATABASE_URL` at it.
+
+```bash
+npm run db:up          # start Postgres and wait until healthy
+npm run db:migrate     # apply pending migrations to $DATABASE_URL
+npm run db:down        # stop (data kept); `docker compose down -v` wipes it
+```
+
+### Migrations
+
+Migrations live in `migrations/` and are applied in order by `npm run db:migrate` (Drizzle's migrator; applied ones are tracked in `drizzle.__drizzle_migrations`). In the container image, run `node dist/db/migrate.js`.
+
+- **Schema change:** edit tables in `src/db/schema/` (export them from `src/db/schema/index.ts`), then `npm run db:generate -- --name=<what_changed>` to write the SQL. Review and commit the generated `.sql` and `migrations/meta/` files.
+- **Hand-written SQL** (extensions, exclusion constraints, anything Drizzle can't express): `npm run db:custom -- --name=<what_it_does>` creates an empty `.sql` file registered in the journal; write the SQL in it. Separate statements with `--> statement-breakpoint`.
+
+`0000_extensions.sql` enables `btree_gist` (for the booking exclusion constraint) and `pgcrypto` (UUID defaults).
+
+### Tests
+
+`npm test` runs against the real Postgres. `createTestDatabase()` in `test/helpers/db.ts` creates a throwaway, fully migrated database (`condor_test_<random>`) per test file and drops it in `destroy()`. It uses `TEST_DATABASE_URL`, else `DATABASE_URL`, else the local Compose default. A global setup fails fast with a hint if Postgres isn't up.
 
 ## Scripts
 
-| Script           | What it does                                |
-| ---------------- | ------------------------------------------- |
-| `npm run dev`    | Run `src/server.ts` with reload (tsx watch) |
-| `npm test`       | Vitest + Supertest                          |
-| `npm run lint`   | ESLint, Prettier check, and `tsc --noEmit`  |
-| `npm run build`  | Compile `src/` to `dist/`                   |
-| `npm start`      | Run the compiled server                     |
-| `npm run format` | Format everything with Prettier             |
+| Script                | What it does                                |
+| --------------------- | ------------------------------------------- |
+| `npm run dev`         | Run `src/server.ts` with reload (tsx watch) |
+| `npm test`            | Vitest + Supertest                          |
+| `npm run lint`        | ESLint, Prettier check, and `tsc --noEmit`  |
+| `npm run build`       | Compile `src/` to `dist/`                   |
+| `npm start`           | Run the compiled server                     |
+| `npm run format`      | Format everything with Prettier             |
+| `npm run db:up`       | Start local Postgres (Docker Compose)       |
+| `npm run db:down`     | Stop local Postgres                         |
+| `npm run db:migrate`  | Apply migrations to `DATABASE_URL`          |
+| `npm run db:generate` | Generate a migration from the schema        |
+| `npm run db:custom`   | Create an empty hand-written migration      |
+| `npm run db:studio`   | Open Drizzle Studio                         |
 
 ## Configuration
 
 Environment variables are parsed with Zod in `src/config/env.ts`. The process exits at startup if any are invalid.
 
-| Var         | Default       | Notes                                   |
-| ----------- | ------------- | --------------------------------------- |
-| `NODE_ENV`  | `development` | `development` \| `test` \| `production` |
-| `PORT`      | `8080`        | Cloud Run sets this                     |
-| `LOG_LEVEL` | `info`        | `debug` \| `info` \| `warn` \| `error`  |
+| Var            | Default                                          | Notes                                                              |
+| -------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
+| `NODE_ENV`     | `development`                                    | `development` \| `test` \| `production`                            |
+| `PORT`         | `8080`                                           | Cloud Run sets this                                                |
+| `LOG_LEVEL`    | `info`                                           | `debug` \| `info` \| `warn` \| `error`                             |
+| `DATABASE_URL` | `postgres://condor:condor@localhost:5432/condor` | Required in `production`; must be `postgres://` or `postgresql://` |
 
 ## Layout
 
@@ -46,8 +79,13 @@ src/
   routes/         # HTTP routers
   services/       # Business logic
   middleware/     # Express middleware (errors, auth later)
-  db/             # Drizzle schema + migrations (coming)
-test/             # Vitest + Supertest
+  db/
+    client.ts     # createDb(): Drizzle + node-postgres pool
+    migrate.ts    # runMigrations() + `npm run db:migrate` entry point
+    schema/       # Drizzle table definitions
+migrations/       # SQL migrations (generated + hand-written) and drizzle-kit metadata
+drizzle.config.ts # drizzle-kit config
+test/             # Vitest + Supertest (helpers/db.ts: throwaway test DBs)
 ```
 
 ## Docker
