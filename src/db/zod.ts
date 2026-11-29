@@ -58,7 +58,6 @@ export const golferUpdateSchema = createUpdateSchema(golfers, golferRefine);
 // ---- caddies ----
 const caddieRefine = {
   name: nonEmpty,
-  phone,
   photoUrl: httpUrl,
   bio: (s: z.ZodString) => s.max(2000),
   yearsExperience: (s: z.ZodNumber) => s.int().min(0).max(80),

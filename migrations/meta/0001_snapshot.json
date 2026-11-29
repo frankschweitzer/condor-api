@@ -1,5 +1,5 @@
 {
-  "id": "4b841e6d-61d8-4aa3-b6ee-6f8d17c3c233",
+  "id": "0d096863-668f-46de-a7f0-d609194cd2dd",
   "prevId": "85262357-3608-4e9c-8aec-97cf0e618778",
   "version": "7",
   "dialect": "postgresql",
@@ -26,12 +26,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "phone": {
-          "name": "phone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "photo_url": {
           "name": "photo_url",

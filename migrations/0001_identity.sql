@@ -3,7 +3,6 @@ CREATE TABLE "caddies" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"user_id" uuid NOT NULL,
 	"name" text NOT NULL,
-	"phone" text,
 	"photo_url" text,
 	"bio" text,
 	"years_experience" integer DEFAULT 0 NOT NULL,

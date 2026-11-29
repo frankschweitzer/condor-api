@@ -14,7 +14,6 @@ export const caddies = pgTable(
       .unique('caddies_user_id_unique')
       .references(() => users.id, { onDelete: 'cascade' }),
     name: text().notNull(),
-    phone: text(),
     photoUrl: text(),
     bio: text(),
     yearsExperience: integer().notNull().default(0),

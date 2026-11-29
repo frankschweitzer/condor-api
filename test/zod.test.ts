@@ -54,18 +54,23 @@ describe('drizzle-zod schemas', () => {
     expect(golferInsertSchema.safeParse({ ...golfer, handicap: 1.25 }).success).toBe(false);
   });
 
-  it('validates caddie status, phone and experience', () => {
+  it('validates caddie status and experience', () => {
     const caddie = { userId: uuid, name: 'Sam' };
     expect(caddieInsertSchema.parse({ ...caddie, status: 'inactive' }).status).toBe('inactive');
     expect(caddieInsertSchema.safeParse({ ...caddie, status: 'retired' }).success).toBe(false);
-    expect(caddieInsertSchema.safeParse({ ...caddie, phone: '555-1234' }).success).toBe(false);
     expect(caddieInsertSchema.safeParse({ ...caddie, yearsExperience: -1 }).success).toBe(false);
   });
 
-  it('validates user email and requires firebase_uid', () => {
+  it('validates user email and phone, and requires firebase_uid', () => {
     expect(userInsertSchema.safeParse({ firebaseUid: 'abc', email: 'a@b.co' }).success).toBe(true);
     expect(userInsertSchema.safeParse({ firebaseUid: 'abc', email: 'nope' }).success).toBe(false);
     expect(userInsertSchema.safeParse({ email: 'a@b.co' }).success).toBe(false);
+    expect(userInsertSchema.safeParse({ firebaseUid: 'abc', phone: '+14155550123' }).success).toBe(
+      true,
+    );
+    expect(userInsertSchema.safeParse({ firebaseUid: 'abc', phone: '555-1234' }).success).toBe(
+      false,
+    );
   });
 
   it('can strip server-owned columns for request bodies', () => {
