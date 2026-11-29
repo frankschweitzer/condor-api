@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+billing_account = "000000-000000-000000"
+
+# Optional: create the projects under an org or folder (leave both out for none).
+# org_id    = "123456789012"
+# folder_id = "123456789012"
+
+# Optional: fixed suffix instead of a random one -> condor-dev-<suffix>.
+# project_id_suffix = "4f2a"
+
+# budgets = { dev = 50, prod = 200 }
+
+# Existing project to bill API quota to (needed for budgets with user ADC).
+# quota_project = "some-existing-project"
