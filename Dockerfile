@@ -16,6 +16,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
+# SQL migrations, applied by `node dist/db/migrate.js`
+COPY migrations ./migrations
 USER node
 # Cloud Run sets PORT; 8080 is its default.
 ENV PORT=8080
