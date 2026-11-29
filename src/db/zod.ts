@@ -1,0 +1,74 @@
+import { createInsertSchema, createSelectSchema, createUpdateSchema } from 'drizzle-zod';
+import { z } from 'zod';
+import { caddies, clubs, golfers, users } from './schema/index.js';
+
+// Zod schemas derived from the Drizzle tables, with the rules Postgres can't
+// express (formats, IANA timezones). Routes build request schemas from these,
+// usually with .pick()/.omit() so clients can't set server-owned columns.
+
+const isTimeZone = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const nonEmpty = (s: z.ZodString) => s.trim().min(1);
+const zipcode = (s: z.ZodString) => s.trim().regex(/^\d{5}(-\d{4})?$/, 'Invalid US ZIP code');
+const httpUrl = () => z.url({ protocol: /^https?$/ });
+const phone = () => z.string().regex(/^\+[1-9]\d{6,14}$/, 'Phone must be E.164, e.g. +14155550123');
+
+/** Columns the database or server owns; omit them from client-facing schemas. */
+export const serverOwned = { id: true, createdAt: true, updatedAt: true } as const;
+
+// ---- users ----
+const userRefine = { email: () => z.email(), phone };
+export const userSelectSchema = createSelectSchema(users);
+export const userInsertSchema = createInsertSchema(users, userRefine);
+export const userUpdateSchema = createUpdateSchema(users, userRefine);
+
+// ---- clubs ----
+const clubRefine = {
+  name: nonEmpty,
+  address: nonEmpty,
+  zipcode,
+  timezone: (s: z.ZodString) => s.refine(isTimeZone, 'Invalid IANA timezone'),
+  logoUrl: httpUrl,
+  caddieResponseWindowMinutes: (s: z.ZodNumber) => s.int().positive(),
+  defaultRoundMinutes: (s: z.ZodNumber) => s.int().positive(),
+  maxLoopsPerCaddiePerDay: (s: z.ZodNumber) => s.int().positive(),
+};
+export const clubSelectSchema = createSelectSchema(clubs);
+export const clubInsertSchema = createInsertSchema(clubs, clubRefine);
+export const clubUpdateSchema = createUpdateSchema(clubs, clubRefine);
+
+// ---- golfers ----
+const golferRefine = {
+  name: nonEmpty,
+  zipcode,
+  handicap: (s: z.ZodNumber) => s.min(-10).max(54).multipleOf(0.1),
+  photoUrl: httpUrl,
+};
+export const golferSelectSchema = createSelectSchema(golfers);
+export const golferInsertSchema = createInsertSchema(golfers, golferRefine);
+export const golferUpdateSchema = createUpdateSchema(golfers, golferRefine);
+
+// ---- caddies ----
+const caddieRefine = {
+  name: nonEmpty,
+  photoUrl: httpUrl,
+  bio: (s: z.ZodString) => s.max(2000),
+  yearsExperience: (s: z.ZodNumber) => s.int().min(0).max(80),
+  ratingAvg: (s: z.ZodNumber) => s.min(0).max(5),
+  ratingCount: (s: z.ZodNumber) => s.int().min(0),
+};
+export const caddieSelectSchema = createSelectSchema(caddies);
+export const caddieInsertSchema = createInsertSchema(caddies, caddieRefine);
+export const caddieUpdateSchema = createUpdateSchema(caddies, caddieRefine);
+
+export type User = z.infer<typeof userSelectSchema>;
+export type Club = z.infer<typeof clubSelectSchema>;
+export type Golfer = z.infer<typeof golferSelectSchema>;
+export type Caddie = z.infer<typeof caddieSelectSchema>;

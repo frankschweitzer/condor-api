@@ -37,6 +37,18 @@ Migrations live in `migrations/` and are applied in order by `npm run db:migrate
 
 `0000_extensions.sql` enables `btree_gist` (for the booking exclusion constraint) and `pgcrypto` (UUID defaults).
 
+### Schema
+
+| Table                     | Notes                                                                      |
+| ------------------------- | -------------------------------------------------------------------------- |
+| `users`                   | One per Firebase account (`firebase_uid` unique). Email/phone live here.   |
+| `golfers`                 | Profile, one per user. `home_club_id` → `clubs` (set null on delete).      |
+| `golfer_favorite_caddies` | Golfer ↔ caddie favorites (the design doc's `favorite_caddie_ids`).        |
+| `caddies`                 | Profile, one per user. `status`: `active` \| `inactive` \| `suspended`.    |
+| `clubs`                   | One per club login (`user_id` unique, restrict on delete) + booking rules. |
+
+A user can hold several profiles (e.g. golfer and caddie). Every table has a UUID `id` and `created_at`/`updated_at` (timestamptz). Columns are snake_case in SQL and camelCase in TypeScript. Validation Postgres can't express (email, E.164 phone, US ZIP, IANA timezone, http(s) URLs) is in `src/db/zod.ts`; use `.omit(serverOwned)` / `.pick()` when building request bodies.
+
 ### Tests
 
 `npm test` runs against the real Postgres. `createTestDatabase()` in `test/helpers/db.ts` creates a throwaway, fully migrated database (`condor_test_<random>`) per test file and drops it in `destroy()`. It uses `TEST_DATABASE_URL`, else `DATABASE_URL`, else the local Compose default. A global setup fails fast with a hint if Postgres isn't up.
@@ -82,7 +94,8 @@ src/
   db/
     client.ts     # createDb(): Drizzle + node-postgres pool
     migrate.ts    # runMigrations() + `npm run db:migrate` entry point
-    schema/       # Drizzle table definitions
+    schema/       # Drizzle table definitions (one file per area) + relations
+    zod.ts        # Zod schemas derived from the tables (drizzle-zod) for routes
 migrations/       # SQL migrations (generated + hand-written) and drizzle-kit metadata
 drizzle.config.ts # drizzle-kit config
 test/             # Vitest + Supertest (helpers/db.ts: throwaway test DBs)
