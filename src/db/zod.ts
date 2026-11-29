@@ -1,6 +1,13 @@
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from 'drizzle-zod';
 import { z } from 'zod';
-import { caddies, clubs, golfers, users } from './schema/index.js';
+import {
+  caddieAffiliations,
+  caddies,
+  clubMemberships,
+  clubs,
+  golfers,
+  users,
+} from './schema/index.js';
 
 // Zod schemas derived from the Drizzle tables, with the rules Postgres can't
 // express (formats, IANA timezones). Routes build request schemas from these,
@@ -68,7 +75,33 @@ export const caddieSelectSchema = createSelectSchema(caddies);
 export const caddieInsertSchema = createInsertSchema(caddies, caddieRefine);
 export const caddieUpdateSchema = createUpdateSchema(caddies, caddieRefine);
 
+// ---- club_memberships ----
+const clubMembershipRefine = {
+  memberNumber: (s: z.ZodString) => s.trim().min(1).max(50),
+};
+export const clubMembershipSelectSchema = createSelectSchema(clubMemberships);
+export const clubMembershipInsertSchema = createInsertSchema(clubMemberships, clubMembershipRefine);
+export const clubMembershipUpdateSchema = createUpdateSchema(clubMemberships, clubMembershipRefine);
+
+// ---- caddie_affiliations ----
+const caddieAffiliationRefine = {
+  level: (s: z.ZodString) => s.trim().min(1).max(50),
+  suggestedRateCents: (s: z.ZodNumber) => s.int().min(0),
+  loopsCompleted: (s: z.ZodNumber) => s.int().min(0),
+};
+export const caddieAffiliationSelectSchema = createSelectSchema(caddieAffiliations);
+export const caddieAffiliationInsertSchema = createInsertSchema(
+  caddieAffiliations,
+  caddieAffiliationRefine,
+);
+export const caddieAffiliationUpdateSchema = createUpdateSchema(
+  caddieAffiliations,
+  caddieAffiliationRefine,
+);
+
 export type User = z.infer<typeof userSelectSchema>;
 export type Club = z.infer<typeof clubSelectSchema>;
 export type Golfer = z.infer<typeof golferSelectSchema>;
 export type Caddie = z.infer<typeof caddieSelectSchema>;
+export type ClubMembership = z.infer<typeof clubMembershipSelectSchema>;
+export type CaddieAffiliation = z.infer<typeof caddieAffiliationSelectSchema>;

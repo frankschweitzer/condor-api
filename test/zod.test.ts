@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  caddieAffiliationInsertSchema,
+  caddieAffiliationUpdateSchema,
   caddieInsertSchema,
   clubInsertSchema,
+  clubMembershipInsertSchema,
+  clubMembershipUpdateSchema,
   clubUpdateSchema,
   golferInsertSchema,
   serverOwned,
@@ -77,5 +81,40 @@ describe('drizzle-zod schemas', () => {
     const body = golferInsertSchema.omit(serverOwned);
     expect(Object.keys(body.shape)).not.toContain('id');
     expect(Object.keys(body.shape)).not.toContain('createdAt');
+  });
+});
+
+describe('membership and affiliation schemas', () => {
+  it('validates club memberships', () => {
+    const m = { golferId: uuid, clubId: uuid };
+    expect(clubMembershipInsertSchema.parse(m)).toEqual(m);
+    expect(clubMembershipInsertSchema.parse({ ...m, role: 'guest', memberNumber: ' 42 ' })).toEqual(
+      { ...m, role: 'guest', memberNumber: '42' },
+    );
+    expect(clubMembershipInsertSchema.safeParse({ ...m, role: 'owner' }).success).toBe(false);
+    expect(clubMembershipInsertSchema.safeParse({ ...m, status: 'approved' }).success).toBe(false);
+    expect(clubMembershipInsertSchema.safeParse({ ...m, memberNumber: '  ' }).success).toBe(false);
+    expect(clubMembershipInsertSchema.safeParse({ golferId: uuid }).success).toBe(false);
+    expect(clubMembershipUpdateSchema.parse({ status: 'revoked' })).toEqual({ status: 'revoked' });
+  });
+
+  it('validates caddie affiliations', () => {
+    const a = { caddieId: uuid, clubId: uuid, suggestedRateCents: 12500 };
+    expect(caddieAffiliationInsertSchema.parse(a)).toEqual(a);
+    expect(caddieAffiliationInsertSchema.safeParse({ ...a, suggestedRateCents: -1 }).success).toBe(
+      false,
+    );
+    expect(caddieAffiliationInsertSchema.safeParse({ ...a, suggestedRateCents: 1.5 }).success).toBe(
+      false,
+    );
+    expect(caddieAffiliationInsertSchema.safeParse({ caddieId: uuid, clubId: uuid }).success).toBe(
+      false,
+    );
+    expect(caddieAffiliationInsertSchema.safeParse({ ...a, status: 'active' }).success).toBe(false);
+    expect(caddieAffiliationUpdateSchema.parse({ status: 'approved', level: 'honor' })).toEqual({
+      status: 'approved',
+      level: 'honor',
+    });
+    expect(caddieAffiliationUpdateSchema.safeParse({ loopsCompleted: -1 }).success).toBe(false);
   });
 });

@@ -39,15 +39,17 @@ Migrations live in `migrations/` and are applied in order by `npm run db:migrate
 
 ### Schema
 
-| Table                     | Notes                                                                      |
-| ------------------------- | -------------------------------------------------------------------------- |
-| `users`                   | One per Firebase account (`firebase_uid` unique). Email/phone live here.   |
-| `golfers`                 | Profile, one per user. `home_club_id` → `clubs` (set null on delete).      |
-| `golfer_favorite_caddies` | Golfer ↔ caddie favorites (the design doc's `favorite_caddie_ids`).        |
-| `caddies`                 | Profile, one per user. `status`: `active` \| `inactive` \| `suspended`.    |
-| `clubs`                   | One per club login (`user_id` unique, restrict on delete) + booking rules. |
+| Table                     | Notes                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `users`                   | One per Firebase account (`firebase_uid` unique). Email/phone live here.                                                  |
+| `golfers`                 | Profile, one per user. `home_club_id` → `clubs` (set null on delete).                                                     |
+| `golfer_favorite_caddies` | Golfer ↔ caddie favorites (the design doc's `favorite_caddie_ids`).                                                       |
+| `caddies`                 | Profile, one per user. `status`: `active` \| `inactive` \| `suspended`.                                                   |
+| `clubs`                   | One per club login (`user_id` unique, restrict on delete) + booking rules.                                                |
+| `club_memberships`        | Golfer ↔ club. `role`: `member` \| `guest`; `status`: `pending` \| `active` \| `revoked`.                                 |
+| `caddie_affiliations`     | Caddie ↔ club roster. `status`: `pending` \| `approved` \| `removed`; `level`, `suggested_rate_cents`, `loops_completed`. |
 
-A user can hold several profiles (e.g. golfer and caddie). Every table has a UUID `id` and `created_at`/`updated_at` (timestamptz). Columns are snake_case in SQL and camelCase in TypeScript. Validation Postgres can't express (email, E.164 phone, US ZIP, IANA timezone, http(s) URLs) is in `src/db/zod.ts`; use `.omit(serverOwned)` / `.pick()` when building request bodies.
+A user can hold several profiles (e.g. golfer and caddie). Memberships and affiliations are unique per (profile, club) and reference golfers, caddies and clubs with `ON DELETE RESTRICT`: profiles with history are retired via `status`, not deleted. A caddie is bookable at a club only when the affiliation is `approved` and `caddies.status` is `active`. Every table has a UUID `id` and `created_at`/`updated_at` (timestamptz). Columns are snake_case in SQL and camelCase in TypeScript. Validation Postgres can't express (email, E.164 phone, US ZIP, IANA timezone, http(s) URLs) is in `src/db/zod.ts`; use `.omit(serverOwned)` / `.pick()` when building request bodies.
 
 ### Tests
 
