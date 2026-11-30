@@ -58,6 +58,13 @@ A user can hold several profiles (e.g. golfer and caddie). Memberships and affil
 
 `npm test` runs against the real Postgres. `createTestDatabase()` in `test/helpers/db.ts` creates a throwaway, fully migrated database (`condor_test_<random>`) per test file and drops it in `destroy()`. It uses `TEST_DATABASE_URL`, else `DATABASE_URL`, else the local Compose default. A global setup fails fast with a hint if Postgres isn't up.
 
+## API conventions
+
+- **Validation:** `validate({ body, query, params })` (`src/middleware/validate.ts`) parses each part with Zod, replaces it with the parsed value, and types `req` for the next handler. Query values are strings, so use `z.coerce` / `z.stringbool()` in query schemas. Build bodies from `src/db/zod.ts` with `.omit(serverOwned)` / `.pick()`.
+- **Errors:** every error response is `{ "error": { "code", "message", "details"? } }`. Throw `BadRequestError` (400), `UnauthorizedError` (401), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError` (409), or `AppError(status, code, message)` from `src/http/errors.ts`; pass `{ code }` for a specific code such as `caddie_unavailable`. Validation failures are 400 `validation_failed` with `details: [{ source, field, message, code }]`, one per invalid field. Malformed JSON is 400 `invalid_json`. Anything else is a 500 `internal_error`; the real error and stack are logged, never sent. Express 5 forwards rejected promises, so async handlers can just throw.
+- **Logging:** pino JSON lines on stdout in Cloud Logging's format (`severity`, `message`, `time`); level from `LOG_LEVEL`. Each request gets an ID (the caller's `X-Request-Id` if it is safe, else Cloud Run's trace ID, else a UUID), echoed as `X-Request-Id` and bound to `req.log` as `requestId`. One access line per request (WARNING for 4xx, ERROR with `err` for 5xx). Only method, URL and status are logged, never headers. `/healthz` isn't logged. For readable local logs: `npm run dev | npx pino-pretty`.
+- **Pagination:** `?limit=&offset=` via `pageQuery` (limit 1–100, default 20; offset ≤ 10 000) in `src/http/pagination.ts`. Query `fetchLimit(q)` rows (one extra) ordered by a unique key, then `toPage(rows, q)` returns `{ items, page: { limit, offset, nextOffset } }`; `nextOffset` is `null` on the last page.
+
 ## Scripts
 
 | Script                | What it does                                |

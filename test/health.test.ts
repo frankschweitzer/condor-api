@@ -13,6 +13,6 @@ describe('GET /healthz', () => {
   it('returns 404 JSON for unknown routes', async () => {
     const res = await request(createApp()).get('/nope');
     expect(res.status).toBe(404);
-    expect(res.body).toEqual({ error: 'not_found' });
+    expect(res.body).toEqual({ error: { code: 'not_found', message: 'No route for GET /nope' } });
   });
 });
