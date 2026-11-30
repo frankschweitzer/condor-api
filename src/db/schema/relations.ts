@@ -1,5 +1,6 @@
 import { relations } from 'drizzle-orm';
 import { caddieAffiliations } from './affiliations.js';
+import { bookings, reviews } from './bookings.js';
 import { caddies } from './caddies.js';
 import { clubs } from './clubs.js';
 import { golferFavoriteCaddies, golfers } from './golfers.js';
@@ -17,6 +18,7 @@ export const clubsRelations = relations(clubs, ({ one, many }) => ({
   homeGolfers: many(golfers),
   memberships: many(clubMemberships),
   caddieAffiliations: many(caddieAffiliations),
+  bookings: many(bookings),
 }));
 
 export const golfersRelations = relations(golfers, ({ one, many }) => ({
@@ -24,12 +26,14 @@ export const golfersRelations = relations(golfers, ({ one, many }) => ({
   homeClub: one(clubs, { fields: [golfers.homeClubId], references: [clubs.id] }),
   favoriteCaddies: many(golferFavoriteCaddies),
   memberships: many(clubMemberships),
+  bookings: many(bookings),
 }));
 
 export const caddiesRelations = relations(caddies, ({ one, many }) => ({
   user: one(users, { fields: [caddies.userId], references: [users.id] }),
   favoritedBy: many(golferFavoriteCaddies),
   affiliations: many(caddieAffiliations),
+  bookings: many(bookings),
 }));
 
 export const golferFavoriteCaddiesRelations = relations(golferFavoriteCaddies, ({ one }) => ({
@@ -45,4 +49,15 @@ export const clubMembershipsRelations = relations(clubMemberships, ({ one }) => 
 export const caddieAffiliationsRelations = relations(caddieAffiliations, ({ one }) => ({
   caddie: one(caddies, { fields: [caddieAffiliations.caddieId], references: [caddies.id] }),
   club: one(clubs, { fields: [caddieAffiliations.clubId], references: [clubs.id] }),
+}));
+
+export const bookingsRelations = relations(bookings, ({ one, many }) => ({
+  club: one(clubs, { fields: [bookings.clubId], references: [clubs.id] }),
+  golfer: one(golfers, { fields: [bookings.golferId], references: [golfers.id] }),
+  caddie: one(caddies, { fields: [bookings.caddieId], references: [caddies.id] }),
+  reviews: many(reviews),
+}));
+
+export const reviewsRelations = relations(reviews, ({ one }) => ({
+  booking: one(bookings, { fields: [reviews.bookingId], references: [bookings.id] }),
 }));
