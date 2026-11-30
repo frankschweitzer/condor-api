@@ -1,11 +1,13 @@
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from 'drizzle-zod';
 import { z } from 'zod';
 import {
+  bookings,
   caddieAffiliations,
   caddies,
   clubMemberships,
   clubs,
   golfers,
+  reviews,
   users,
 } from './schema/index.js';
 
@@ -99,9 +101,32 @@ export const caddieAffiliationUpdateSchema = createUpdateSchema(
   caddieAffiliationRefine,
 );
 
+// ---- bookings ----
+// ends_at is computed by the API (tee_time + round length + travel buffer), not
+// sent by clients; Postgres enforces ends_at > tee_time (bookings_ends_after_tee_time).
+const bookingRefine = {
+  players: (s: z.ZodNumber) => s.int().min(1).max(4),
+  suggestedRateCents: (s: z.ZodNumber) => s.int().min(0),
+  notes: (s: z.ZodString) => s.max(1000),
+};
+export const bookingSelectSchema = createSelectSchema(bookings);
+export const bookingInsertSchema = createInsertSchema(bookings, bookingRefine);
+export const bookingUpdateSchema = createUpdateSchema(bookings, bookingRefine);
+
+// ---- reviews ----
+const reviewRefine = {
+  rating: (s: z.ZodNumber) => s.int().min(1).max(5),
+  comment: (s: z.ZodString) => s.max(2000),
+};
+export const reviewSelectSchema = createSelectSchema(reviews);
+export const reviewInsertSchema = createInsertSchema(reviews, reviewRefine);
+export const reviewUpdateSchema = createUpdateSchema(reviews, reviewRefine);
+
 export type User = z.infer<typeof userSelectSchema>;
 export type Club = z.infer<typeof clubSelectSchema>;
 export type Golfer = z.infer<typeof golferSelectSchema>;
 export type Caddie = z.infer<typeof caddieSelectSchema>;
 export type ClubMembership = z.infer<typeof clubMembershipSelectSchema>;
 export type CaddieAffiliation = z.infer<typeof caddieAffiliationSelectSchema>;
+export type Booking = z.infer<typeof bookingSelectSchema>;
+export type Review = z.infer<typeof reviewSelectSchema>;
