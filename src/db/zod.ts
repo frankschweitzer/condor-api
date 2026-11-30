@@ -1,6 +1,7 @@
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from 'drizzle-zod';
 import { z } from 'zod';
 import {
+  availabilities,
   bookings,
   caddieAffiliations,
   caddies,
@@ -101,6 +102,19 @@ export const caddieAffiliationUpdateSchema = createUpdateSchema(
   caddieAffiliationRefine,
 );
 
+// ---- availabilities ----
+// recurrence_rule is an RFC 5545 RRULE body (no "RRULE:" prefix, no DTSTART:
+// start_at is the DTSTART). Shape check only: FREQ first, then KEY=VALUE parts.
+// Full parsing/expansion happens in the availability service.
+const rrule = /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(;(?!DTSTART=)[A-Z]+=[A-Za-z0-9,+-]+)*$/;
+const availabilityRefine = {
+  recurrenceRule: (s: z.ZodString) =>
+    s.max(500).regex(rrule, 'recurrence_rule must be an RRULE like FREQ=WEEKLY;BYDAY=SA'),
+};
+export const availabilitySelectSchema = createSelectSchema(availabilities);
+export const availabilityInsertSchema = createInsertSchema(availabilities, availabilityRefine);
+export const availabilityUpdateSchema = createUpdateSchema(availabilities, availabilityRefine);
+
 // ---- bookings ----
 // ends_at is computed by the API (tee_time + round length + travel buffer), not
 // sent by clients; Postgres enforces ends_at > tee_time (bookings_ends_after_tee_time).
@@ -128,5 +142,6 @@ export type Golfer = z.infer<typeof golferSelectSchema>;
 export type Caddie = z.infer<typeof caddieSelectSchema>;
 export type ClubMembership = z.infer<typeof clubMembershipSelectSchema>;
 export type CaddieAffiliation = z.infer<typeof caddieAffiliationSelectSchema>;
+export type Availability = z.infer<typeof availabilitySelectSchema>;
 export type Booking = z.infer<typeof bookingSelectSchema>;
 export type Review = z.infer<typeof reviewSelectSchema>;

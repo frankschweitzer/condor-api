@@ -1,5 +1,6 @@
 import { relations } from 'drizzle-orm';
 import { caddieAffiliations } from './affiliations.js';
+import { availabilities } from './availability.js';
 import { bookings, reviews } from './bookings.js';
 import { caddies } from './caddies.js';
 import { clubs } from './clubs.js';
@@ -18,6 +19,7 @@ export const clubsRelations = relations(clubs, ({ one, many }) => ({
   homeGolfers: many(golfers),
   memberships: many(clubMemberships),
   caddieAffiliations: many(caddieAffiliations),
+  availability: many(availabilities),
   bookings: many(bookings),
 }));
 
@@ -33,6 +35,7 @@ export const caddiesRelations = relations(caddies, ({ one, many }) => ({
   user: one(users, { fields: [caddies.userId], references: [users.id] }),
   favoritedBy: many(golferFavoriteCaddies),
   affiliations: many(caddieAffiliations),
+  availability: many(availabilities),
   bookings: many(bookings),
 }));
 
@@ -49,6 +52,11 @@ export const clubMembershipsRelations = relations(clubMemberships, ({ one }) => 
 export const caddieAffiliationsRelations = relations(caddieAffiliations, ({ one }) => ({
   caddie: one(caddies, { fields: [caddieAffiliations.caddieId], references: [caddies.id] }),
   club: one(clubs, { fields: [caddieAffiliations.clubId], references: [clubs.id] }),
+}));
+
+export const availabilitiesRelations = relations(availabilities, ({ one }) => ({
+  caddie: one(caddies, { fields: [availabilities.caddieId], references: [caddies.id] }),
+  club: one(clubs, { fields: [availabilities.clubId], references: [clubs.id] }),
 }));
 
 export const bookingsRelations = relations(bookings, ({ one, many }) => ({
