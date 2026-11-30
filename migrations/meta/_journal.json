@@ -36,6 +36,13 @@
       "when": 1795997216444,
       "tag": "0004_bookings_no_caddie_overlap",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795998349969,
+      "tag": "0005_availability",
+      "breakpoints": true
     }
   ]
 }
