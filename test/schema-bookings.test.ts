@@ -300,7 +300,11 @@ describe('no double-booking (bookings_no_caddie_overlap)', () => {
     expect(rows).toHaveLength(1);
   });
 
-  it('lets exactly one of many racing inserts win', async () => {
+  // Racing inserts against the exclusion constraint can briefly wait on each
+  // other until Postgres's deadlock check (deadlock_timeout, 1s) sorts them out.
+  // The outcome is always one winner, but on a slow CI runner a few of those
+  // 1s waits in a row exceed Vitest's 5s default, so give this test room.
+  it('lets exactly one of many racing inserts win', { timeout: 30_000 }, async () => {
     const f = await fixture();
     const results = await Promise.allSettled(
       Array.from({ length: 8 }, (_, i) =>
