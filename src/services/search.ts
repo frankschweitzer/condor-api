@@ -33,14 +33,14 @@ import { fromLocalParts, toLocalParts } from './recurrence.js';
 // checks through checkCaddieAvailability() and holdEndsAt().
 
 /**
- * DECISION PENDING (see PR): minutes a caddie is held after the round, so they
+ * Decided: 90 to start (can become a club setting later). Minutes a caddie is held after the round, so they
  * can get to another club (or turn around at this one) before the next loop.
  * Added to every booking's ends_at, so the exclusion constraint
  * bookings_no_caddie_overlap and this search agree on what overlaps. Applied
  * uniformly (same club or not), since ends_at is a snapshot and the next
  * booking's club isn't known when it's written.
  */
-export const TRAVEL_BUFFER_MINUTES = 30;
+export const TRAVEL_BUFFER_MINUTES = 90;
 
 /** Booking statuses that count towards rule 4's daily loop cap: held or done. */
 export const loopCapStatuses = [...caddieHoldingStatuses, 'completed'] as const;

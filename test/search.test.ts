@@ -361,9 +361,9 @@ describe('rule 3: no overlapping booking at any club, plus travel buffer', () =>
     const { club, caddie, teeTime } = await scenario();
     const other = await newClub();
     // The default buffer is a pending product decision; changing it should be deliberate.
-    expect(TRAVEL_BUFFER_MINUTES).toBe(30);
+    expect(TRAVEL_BUFFER_MINUTES).toBe(90);
     const holdEnd = holdEndsAt(teeTime, 270);
-    expect(holdEnd).toEqual(at('2027-03-13T13:00:00-05:00')); // 8:00 + 4h30 round + 30 min
+    expect(holdEnd).toEqual(at('2027-03-13T14:00:00-05:00')); // 8:00 + 4h30 round + 90 min
 
     await book(caddie.id, other.id, holdEnd, plus(holdEnd, 300));
     expect(await ids(club.id, teeTime)).toContain(caddie.id);
@@ -371,8 +371,8 @@ describe('rule 3: no overlapping booking at any club, plus travel buffer', () =>
     const c2 = await newCaddie();
     await affiliate(c2.id, club.id);
     await saturdayWindow(c2.id, club.id);
-    // Inside the buffer: after the round ends (12:30) but before 13:00.
-    const inBuffer = at('2027-03-13T12:31:00-05:00');
+    // Inside the buffer: after the round ends (12:30) but before 14:00.
+    const inBuffer = at('2027-03-13T13:59:00-05:00');
     await book(c2.id, other.id, inBuffer, plus(inBuffer, 300));
     expect(await ids(club.id, teeTime)).not.toContain(c2.id);
   });
