@@ -4,14 +4,20 @@ import { availabilities } from './availability.js';
 import { bookings, reviews } from './bookings.js';
 import { caddies } from './caddies.js';
 import { clubs } from './clubs.js';
+import { deviceTokens } from './device-tokens.js';
 import { golferFavoriteCaddies, golfers } from './golfers.js';
 import { clubMemberships } from './memberships.js';
 import { users } from './users.js';
 
-export const usersRelations = relations(users, ({ one }) => ({
+export const usersRelations = relations(users, ({ one, many }) => ({
   golfer: one(golfers),
   caddie: one(caddies),
   club: one(clubs),
+  deviceTokens: many(deviceTokens),
+}));
+
+export const deviceTokensRelations = relations(deviceTokens, ({ one }) => ({
+  user: one(users, { fields: [deviceTokens.userId], references: [users.id] }),
 }));
 
 export const clubsRelations = relations(clubs, ({ one, many }) => ({

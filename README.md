@@ -105,6 +105,7 @@ Environment variables are parsed with Zod in `src/config/env.ts`. The process ex
 | `DATABASE_URL`                | `postgres://condor:condor@localhost:5432/condor` | Required in `production`; must be `postgres://` or `postgresql://`                                                                      |
 | `FIREBASE_PROJECT_ID`         | none                                             | Required except under `NODE_ENV=test`. Project whose ID tokens are accepted: `demo-condor` with the emulator, `condor-dev-0fa3` for dev |
 | `FIREBASE_AUTH_EMULATOR_HOST` | none                                             | `host:port` of the Firebase Auth emulator, e.g. `127.0.0.1:9099`. Refused in `production`                                               |
+| `PUSH_SENDER`                 | `log` for `demo-*` projects, else `fcm`          | How booking pushes go out: `fcm` (Firebase Cloud Messaging) or `log` (log only, nothing sent)                                           |
 
 ## Auth (Firebase)
 
@@ -242,6 +243,24 @@ curl -s -X POST 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/account
 
 Use `accounts:signInWithPassword` with the same body to sign in again. Web clients call `connectAuthEmulator(auth, "http://127.0.0.1:9099")`.
 
+### Push notifications
+
+Booking events push to the other side's devices through Firebase Cloud Messaging (BE-23). The app registers its FCM token after sign-in and whenever FCM rotates it:
+
+- `POST /me/device-tokens` (any signed-in user): body `{ token, platform: 'ios' | 'android' | 'web' }`. **201** when new for the user, **200** when refreshed. A token already registered by someone else moves to the caller (the device changed hands). At most 10 tokens per user; the least recently seen are dropped.
+- `GET /me/device-tokens`: `{ items: [{ token, platform, lastSeenAt, createdAt }] }`, most recently seen first.
+- `DELETE /me/device-tokens/:token` (on sign-out, URL-encoded): **204**, also when the token isn't the caller's or is unknown.
+
+| Event                          | Push to | Title              |
+| ------------------------------ | ------- | ------------------ |
+| `POST /bookings` (new request) | caddie  | New loop request   |
+| accept                         | golfer  | Caddie confirmed   |
+| decline                        | golfer  | Caddie unavailable |
+| cancel                         | caddie  | Loop cancelled     |
+| timeout (BE-19, not wired yet) | golfer  | Request expired    |
+
+Every push carries `data: { type: 'booking.<event>', bookingId, status }` for the app to open the booking. Pushes are sent after the booking change is committed and are best effort: a failure is logged (`push failed`) and never changes the response; a slow send holds the response for at most 2 s, then finishes in the background. Tokens FCM reports as unregistered or invalid are deleted. Senders live in `src/notifications/` behind the `PushSender` interface; tests use `fakePushSender()` (test/helpers/push.ts) and never send real pushes. Locally (`demo-condor`) pushes are only logged.
+
 ### Local against the real dev project
 
 ```bash
@@ -254,7 +273,7 @@ Leave `FIREBASE_AUTH_EMULATOR_HOST` unset. To get a real dev ID token, sign in t
 
 ### Cloud Run
 
-Do not set `GOOGLE_APPLICATION_CREDENTIALS`. `firebase-admin`'s `applicationDefault()` uses the service's runtime service account. Verifying tokens needs no IAM role; admin calls (create users, custom claims) need `roles/firebaseauth.admin` on the project, to be granted when the Cloud Run service account is created (INFRA-3/4).
+Do not set `GOOGLE_APPLICATION_CREDENTIALS`. `firebase-admin`'s `applicationDefault()` uses the service's runtime service account. Verifying tokens needs no IAM role; admin calls (create users, custom claims) need `roles/firebaseauth.admin` on the project, to be granted when the Cloud Run service account is created (INFRA-3/4). Sending pushes needs `roles/firebasecloudmessaging.admin` (permission `cloudmessaging.messages.create`) and the FCM API (`fcm.googleapis.com`) enabled. Pushes finish after the response when FCM is slow, so run the service with CPU always allocated (`--no-cpu-throttling`) or accept that a late push may be delayed until the next request.
 
 ## Layout
 

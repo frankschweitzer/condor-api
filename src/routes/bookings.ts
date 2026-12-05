@@ -10,6 +10,7 @@ import {
   requireGolfer,
 } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
+import type { Notifier } from '../notifications/notifier.js';
 import {
   afterBookingRequested,
   createBookingInput,
@@ -30,6 +31,8 @@ import {
 export interface BookingsDeps {
   db: Db;
   verifier: TokenVerifier;
+  /** Booking pushes (BE-23); none when omitted. */
+  notifier?: Notifier;
 }
 
 function viewerOf(req: Request): BookingViewer {
@@ -44,7 +47,7 @@ const bookingIdParams = z.object({ id: z.uuid() });
  * before /caddies (whose GET /:id would otherwise take /caddies/me/bookings).
  * Authentication is per path so other paths fall through untouched.
  */
-export function bookingsRouter({ db, verifier }: BookingsDeps) {
+export function bookingsRouter({ db, verifier, notifier }: BookingsDeps) {
   const router = Router();
   const auth = authenticate({ verifier, db });
   router.use('/golfers/me/bookings', auth, requireGolfer);
@@ -63,7 +66,7 @@ export function bookingsRouter({ db, verifier }: BookingsDeps) {
     async (req, res) => {
       const golferId = profileOf(req, 'golfer').id;
       const { booking, created } = await createBookingRequest(db, golferId, req.body);
-      if (created) await afterBookingRequested(booking, req.log);
+      if (created) await afterBookingRequested(booking, req.log, notifier);
       res.status(created ? 201 : 200).json(booking);
     },
   );
@@ -89,7 +92,7 @@ export function bookingsRouter({ db, verifier }: BookingsDeps) {
       validate({ params: bookingIdParams }),
       async (req, res) => {
         const result = await transitionBooking(db, viewerOf(req), req.params.id, action);
-        if (result.changed) await afterBookingTransition(result, action, req.log);
+        if (result.changed) await afterBookingTransition(result, action, req.log, notifier);
         res.json(result.booking);
       },
     );

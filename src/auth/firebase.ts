@@ -1,4 +1,4 @@
-import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
+import { applicationDefault, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth, type Auth } from 'firebase-admin/auth';
 
 export interface FirebaseOptions {
@@ -16,11 +16,17 @@ export interface FirebaseOptions {
 export function firebaseAuth({ projectId, emulatorHost }: FirebaseOptions): Auth {
   // firebase-admin only reads the emulator host from the environment.
   if (emulatorHost) process.env.FIREBASE_AUTH_EMULATOR_HOST = emulatorHost;
+  return getAuth(firebaseApp(projectId));
+}
 
-  // A named app per project, so this can be called more than once (tests).
+/**
+ * The one firebase-admin app for a project, shared by Auth and Messaging
+ * (BE-23). A named app per project, so this can be called more than once (tests).
+ */
+export function firebaseApp(projectId: string): App {
   const name = `condor-api:${projectId}`;
-  const app =
+  return (
     getApps().find((a) => a.name === name) ??
-    initializeApp({ projectId, credential: applicationDefault() }, name);
-  return getAuth(app);
+    initializeApp({ projectId, credential: applicationDefault() }, name)
+  );
 }

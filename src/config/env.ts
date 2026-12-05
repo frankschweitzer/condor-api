@@ -21,6 +21,10 @@ const baseSchema = z.object({
     .string()
     .regex(/^[\w.-]+:\d{1,5}$/, 'must be host:port, e.g. 127.0.0.1:9099')
     .optional(),
+  // How booking pushes go out (BE-23): `fcm` sends through Firebase Cloud
+  // Messaging, `log` only logs them. Default: `log` for demo-* (emulator)
+  // projects, which have no FCM, else `fcm`. See pushSenderKind().
+  PUSH_SENDER: z.enum(['fcm', 'log']).optional(),
 });
 
 interface LoadEnvOptions {
@@ -72,4 +76,12 @@ export function loadEnv(
     throw new Error(`Invalid environment configuration:\n${z.prettifyError(result.error)}`);
   }
   return result.data;
+}
+
+/** The push sender to use: PUSH_SENDER if set, else `log` for demo-* projects and `fcm` otherwise. */
+export function pushSenderKind(
+  env: Pick<Env, 'PUSH_SENDER' | 'FIREBASE_PROJECT_ID'>,
+): 'fcm' | 'log' {
+  if (env.PUSH_SENDER) return env.PUSH_SENDER;
+  return !env.FIREBASE_PROJECT_ID || env.FIREBASE_PROJECT_ID.startsWith('demo-') ? 'log' : 'fcm';
 }

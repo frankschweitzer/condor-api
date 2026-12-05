@@ -4,6 +4,7 @@ import { bookings } from '../db/schema/index.js';
 import type { Booking } from '../db/zod.js';
 import { AppError, ForbiddenError } from '../http/errors.js';
 import type { Logger } from '../logger.js';
+import { noopNotifier, type BookingEvent, type Notifier } from '../notifications/notifier.js';
 import { getBookingFor, type BookingView, type BookingViewer } from './bookings.js';
 
 // Caddie accept / decline and golfer cancel (BE-18).
@@ -205,10 +206,10 @@ export async function transitionBooking(
 }
 
 /**
- * Side effects after a transition is committed. Hook for later tickets; must
- * not throw into the request (the change is already stored).
- *   BE-23: notify the other side: accept / decline → the golfer;
- *          cancel → the caddie.
+ * Side effects after a transition is committed. Must not throw into the
+ * request (the change is already stored).
+ *   BE-23: push to the other side: accept / decline → the golfer;
+ *          cancel → the caddie (best effort; see Notifier).
  *   BE-19: when `from` is `requested`, delete the pending expiry Cloud Task
  *          enqueued by afterBookingRequested() (the timeout handler must also
  *          no-op on anything not `requested`, since deletion can race).
@@ -217,6 +218,7 @@ export async function afterBookingTransition(
   result: TransitionResult,
   action: BookingAction,
   log: Logger,
+  notifier: Notifier = noopNotifier,
 ): Promise<void> {
   const { booking, from } = result;
   log.info(
@@ -231,4 +233,12 @@ export async function afterBookingTransition(
     },
     'booking transition',
   );
+  await notifier.bookingEvent(transitionEvent[action], booking.id, log);
 }
+
+/** The notification each action sends (who gets it: bookingEventRecipient). */
+const transitionEvent: Record<BookingAction, BookingEvent> = {
+  accept: 'accepted',
+  decline: 'declined',
+  cancel: 'cancelled',
+};
