@@ -10,19 +10,42 @@ const envSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(8080),
     LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
+    // Firebase project whose ID tokens we accept (the token's `aud`). Locally
+    // `demo-condor` with the Auth emulator; see README "Auth (Firebase)".
+    FIREBASE_PROJECT_ID: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{4,29}$/, 'must be a Firebase/GCP project ID')
+      .optional(),
+    // host:port of the Firebase Auth emulator. When set, firebase-admin accepts
+    // the emulator's unsigned tokens, so it is refused in production.
+    FIREBASE_AUTH_EMULATOR_HOST: z
+      .string()
+      .regex(/^[\w.-]+:\d{1,5}$/, 'must be host:port, e.g. 127.0.0.1:9099')
+      .optional(),
   })
   .transform((env, ctx) => {
-    if (env.DATABASE_URL) return { ...env, DATABASE_URL: env.DATABASE_URL };
-    // Never silently fall back to localhost in production.
-    if (env.NODE_ENV === 'production') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['DATABASE_URL'],
-        message: 'DATABASE_URL is required in production',
-      });
-      return z.NEVER;
+    let failed = false;
+    const issue = (path: string, message: string) => {
+      failed = true;
+      ctx.addIssue({ code: 'custom', path: [path], message });
+    };
+
+    // Tests inject a fake token verifier, so they need no Firebase project.
+    if (!env.FIREBASE_PROJECT_ID && env.NODE_ENV !== 'test') {
+      issue('FIREBASE_PROJECT_ID', 'FIREBASE_PROJECT_ID is required (use demo-condor locally)');
     }
-    return { ...env, DATABASE_URL: LOCAL_DATABASE_URL };
+    if (env.FIREBASE_AUTH_EMULATOR_HOST && env.NODE_ENV === 'production') {
+      issue(
+        'FIREBASE_AUTH_EMULATOR_HOST',
+        'FIREBASE_AUTH_EMULATOR_HOST must not be set in production',
+      );
+    }
+    // Never silently fall back to localhost in production.
+    if (!env.DATABASE_URL && env.NODE_ENV === 'production') {
+      issue('DATABASE_URL', 'DATABASE_URL is required in production');
+    }
+    if (failed) return z.NEVER;
+    return { ...env, DATABASE_URL: env.DATABASE_URL ?? LOCAL_DATABASE_URL };
   });
 
 export type Env = z.infer<typeof envSchema>;
