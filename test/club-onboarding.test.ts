@@ -6,13 +6,12 @@ import { createApp } from '../src/app.js';
 import type { VerifiedToken } from '../src/auth/verifier.js';
 import { clubs, users } from '../src/db/schema/index.js';
 import { CLUB_UID_PREFIX } from '../src/services/clubs.js';
-import { authTestApp, fakeAuthAdmin, fakeVerifier } from './helpers/auth.js';
+import { fakeAuthAdmin, fakeVerifier } from './helpers/auth.js';
 import { createTestDatabase, type TestDatabase } from './helpers/db.js';
 
 let testDb: TestDatabase;
 let fake: ReturnType<typeof fakeAuthAdmin>;
 let app: ReturnType<typeof createApp>;
-let meApp: ReturnType<typeof authTestApp>;
 
 // Bearer token -> claims the fake verifier returns.
 const tokens: Record<string, VerifiedToken> = {
@@ -61,7 +60,6 @@ beforeEach(() => {
   fake = fakeAuthAdmin();
   const verifier = fakeVerifier(tokens);
   app = createApp({ api: { db: testDb.db, verifier, admin: fake.admin } });
-  meApp = authTestApp(verifier, testDb.db);
 });
 
 afterAll(async () => {
@@ -121,16 +119,15 @@ describe('POST /internal/clubs: creating a club', () => {
 
     // Acceptance: the new login calls GET /me and is a club.
     tokens.newClub = { uid: res.body.login.firebaseUid, email };
-    const me = await request(meApp).get('/me').auth('newClub', { type: 'bearer' });
+    const me = await request(app).get('/me').auth('newClub', { type: 'bearer' });
     expect(me.status).toBe(200);
     expect(me.body).toMatchObject({
-      userId: res.body.login.userId,
+      user: { id: res.body.login.userId, email },
       roles: ['club'],
-      clubId: res.body.club.id,
+      golfer: null,
+      caddie: null,
+      club: { id: res.body.club.id, name: 'Pine Valley' },
     });
-    expect((await request(meApp).get('/club').auth('newClub', { type: 'bearer' })).status).toBe(
-      200,
-    );
   });
 
   it('400 with field details for an invalid body, and creates nothing', async () => {
@@ -222,13 +219,13 @@ describe('POST /internal/clubs: creating a club', () => {
     const uid = `${CLUB_UID_PREFIX}${randomUUID().replaceAll('-', '')}`;
     fake.accounts.set(uid, { uid, email, customClaims: {} });
     tokens.leftover = { uid, email };
-    const me = await request(meApp).get('/me').auth('leftover', { type: 'bearer' });
+    const me = await request(app).get('/me').auth('leftover', { type: 'bearer' });
     expect(me.body.roles).toEqual([]);
 
     const res = await createClub(clubBody({ email }));
     expect(res.status).toBe(201);
-    expect(res.body.login).toEqual({ userId: me.body.userId, firebaseUid: uid, email });
-    const after = await request(meApp).get('/me').auth('leftover', { type: 'bearer' });
+    expect(res.body.login).toEqual({ userId: me.body.user.id, firebaseUid: uid, email });
+    const after = await request(app).get('/me').auth('leftover', { type: 'bearer' });
     expect(after.body.roles).toEqual(['club']);
   });
 

@@ -5,7 +5,6 @@ import { createApp } from '../src/app.js';
 import { createFirebaseAdmin } from '../src/auth/admin.js';
 import { createFirebaseVerifier } from '../src/auth/verifier.js';
 import { setOperator } from '../src/services/operators.js';
-import { authTestApp } from './helpers/auth.js';
 import { createTestDatabase, type TestDatabase } from './helpers/db.js';
 
 // The whole onboarding flow against the Firebase Auth emulator (no real
@@ -50,7 +49,6 @@ describe.skipIf(!emulatorHost)('club onboarding against the Firebase Auth emulat
     const verifier = createFirebaseVerifier(firebase);
     const admin = createFirebaseAdmin(firebase);
     const app = createApp({ api: { db: testDb.db, verifier, admin } });
-    const meApp = authTestApp(verifier, testDb.db);
 
     // An operator: ordinary account + `npm run grant-operator` (same service).
     const opsEmail = `ops-${randomUUID()}@condor.test`;
@@ -92,13 +90,12 @@ describe.skipIf(!emulatorHost)('club onboarding against the Firebase Auth emulat
     await identityToolkit('resetPassword', { oobCode, newPassword: 'club-pass-1' });
     const clubToken = await signIn(clubEmail, 'club-pass-1');
 
-    const me = await request(meApp).get('/me').auth(clubToken, { type: 'bearer' });
+    const me = await request(app).get('/me').auth(clubToken, { type: 'bearer' });
     expect(me.status).toBe(200);
     expect(me.body).toMatchObject({
-      uid: res.body.login.firebaseUid,
-      email: clubEmail,
+      user: { id: res.body.login.userId, email: clubEmail },
       roles: ['club'],
-      clubId: res.body.club.id,
+      club: { id: res.body.club.id },
     });
 
     // A club login can't use operator endpoints.
