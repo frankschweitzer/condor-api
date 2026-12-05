@@ -78,3 +78,10 @@ export class ConflictError extends AppError {
     super(409, 'conflict', message, options);
   }
 }
+
+/** 422: the request is well-formed but its values don't make sense together. */
+export class UnprocessableError extends AppError {
+  constructor(message = 'Unprocessable request', options?: AppErrorOptions) {
+    super(422, 'unprocessable', message, options);
+  }
+}

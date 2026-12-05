@@ -124,7 +124,13 @@ export const caddieAffiliationUpdateSchema = createUpdateSchema(
 const rrule = /^FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(;(?!DTSTART=)[A-Z]+=[A-Za-z0-9,+-]+)*$/;
 const availabilityRefine = {
   recurrenceRule: (s: z.ZodString) =>
-    s.max(500).regex(rrule, 'recurrence_rule must be an RRULE like FREQ=WEEKLY;BYDAY=SA'),
+    s
+      .max(500)
+      // abort: later refinements (the full parse in services/availability.ts) skip bad shapes.
+      .regex(rrule, {
+        message: 'recurrence_rule must be an RRULE like FREQ=WEEKLY;BYDAY=SA',
+        abort: true,
+      }),
 };
 export const availabilitySelectSchema = createSelectSchema(availabilities);
 export const availabilityInsertSchema = createInsertSchema(availabilities, availabilityRefine);
