@@ -76,4 +76,8 @@ describe('loadEnv', () => {
       });
     expect(run).toThrow(/must not be set in production/);
   });
+
+  it('lets DB-only tools skip FIREBASE_PROJECT_ID', () => {
+    expect(loadEnv({}, { requireFirebase: false }).DATABASE_URL).toBe(LOCAL_DATABASE_URL);
+  });
 });
