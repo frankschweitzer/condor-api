@@ -106,7 +106,7 @@ async function scenario({ golferDevices = 1, caddieDevices = 2 } = {}) {
       recurrenceRule: 'FREQ=WEEKLY;BYDAY=SA',
     });
   return {
-    club: club!,
+    club: { ...club!, token: clubUser.token },
     golfer: { ...golfer!, token: gu.token, devices: await devices(gu.token, golferDevices) },
     caddie: { ...caddie!, token: cu.token, devices: await devices(cu.token, caddieDevices) },
   };
@@ -351,6 +351,144 @@ describe('message text', () => {
       declined: 'golfer',
       cancelled: 'caddie',
       expired: 'golfer',
+      assigned: 'caddie',
+      reassigned: 'golfer',
+      unassigned: 'previousCaddie',
     });
+  });
+
+  it('reassign texts', () => {
+    const moved = { ...ctx, previousCaddie: { name: 'Old Caddie', userId: 'u3' } };
+    expect(bookingMessage('assigned', moved)).toMatchObject({
+      title: 'New loop request',
+      body: 'Riviera asked you to caddie for Gil Golfer, Sat, Jul 10, 7:10 AM. Respond by 12:30 PM.',
+      data: { type: 'booking.assigned' },
+    });
+    expect(bookingMessage('reassigned', moved).body).toBe(
+      'Riviera moved your round, Sat, Jul 10, 7:10 AM at Riviera, to Bagger Vance. Waiting for them to accept.',
+    );
+    expect(bookingMessage('unassigned', moved)).toMatchObject({
+      title: 'Loop reassigned',
+      body: 'Riviera moved Gil Golfer’s round, Sat, Jul 10, 7:10 AM, to another caddie. You’re no longer on it.',
+    });
+  });
+});
+
+/** Another caddie on the club's roster, free for the same round. */
+async function otherCaddie(s: Scenario, n = 1) {
+  const u = await newUser();
+  const [c] = await db()
+    .insert(caddies)
+    .values({ name: 'Carl Spackler', yearsExperience: 3, userId: u.userId })
+    .returning();
+  await db()
+    .insert(caddieAffiliations)
+    .values({ caddieId: c!.id, clubId: s.club.id, status: 'approved' });
+  await db()
+    .insert(availabilities)
+    .values({
+      caddieId: c!.id,
+      clubId: s.club.id,
+      startAt: at('2027-03-06T07:00:00-05:00'),
+      endAt: at('2027-03-06T13:00:00-05:00'),
+      recurrenceRule: 'FREQ=WEEKLY;BYDAY=SA',
+    });
+  return { ...c!, token: u.token, userId: u.userId, devices: await devices(u.token, n) };
+}
+
+const reassign = (s: Scenario, id: string, caddieId: string) =>
+  request(app)
+    .post(`/bookings/${id}/reassign`)
+    .auth(s.club.token, { type: 'bearer' })
+    .send({ caddieId });
+
+describe('club reassign (BE-20)', () => {
+  /** A booking through the API, its own pushes already flushed. */
+  async function booked(s: Scenario, confirm: boolean) {
+    const id = (await requestBooking(s)).body.id as string;
+    if (confirm) expect((await act(s.caddie.token, id, 'accept')).status).toBe(200);
+    await notifier.idle();
+    push.sent.length = 0;
+    logLines.length = 0;
+    return id;
+  }
+  const byType = () => Object.fromEntries(push.sent.map((p) => [p.message.data.type, p] as const));
+
+  it.each([
+    ['requested', false],
+    ['confirmed', true],
+  ] as const)(
+    'from %s: new caddie must accept, golfer and previous caddie are told',
+    async (_from, confirm) => {
+      const s = await scenario();
+      const id = await booked(s, confirm);
+      const next = await otherCaddie(s, 2);
+
+      const res = await reassign(s, id, next.id);
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ status: 'requested', caddie: { id: next.id } });
+      await notifier.idle();
+
+      expect(push.sent).toHaveLength(3);
+      const pushes = byType();
+      expect(pushes['booking.assigned']).toMatchObject({
+        tokens: next.devices,
+        message: {
+          title: 'New loop request',
+          body: expect.stringMatching(
+            /^Pine Valley asked you to caddie for Gil Golfer, Sat, Mar 13, 8:00 AM\. Respond by /,
+          ),
+          data: { bookingId: id, status: 'requested' },
+        },
+      });
+      expect(pushes['booking.reassigned']).toMatchObject({
+        tokens: s.golfer.devices,
+        message: { title: 'Caddie changed', body: expect.stringContaining('to Carl Spackler.') },
+      });
+      expect(pushes['booking.unassigned']).toMatchObject({
+        tokens: s.caddie.devices,
+        message: { title: 'Loop reassigned' },
+      });
+    },
+  );
+
+  it('repeating the same reassign changes nothing and sends nothing', async () => {
+    const s = await scenario();
+    const id = await booked(s, false);
+    const next = await otherCaddie(s);
+    expect((await reassign(s, id, next.id)).status).toBe(200);
+    await notifier.idle();
+    push.sent.length = 0;
+
+    expect((await reassign(s, id, next.id)).status).toBe(200);
+    await notifier.idle();
+    expect(push.sent).toEqual([]);
+  });
+
+  it('a refused reassign sends nothing', async () => {
+    const s = await scenario();
+    const id = await booked(s, true);
+    // Confirmed with this caddie already: 409 caddie_already_assigned.
+    expect((await reassign(s, id, s.caddie.id)).status).toBe(409);
+    await notifier.idle();
+    expect(push.sent).toEqual([]);
+  });
+
+  it('one push failing doesn’t stop the others, and the reassign still returns 200', async () => {
+    const s = await scenario();
+    const id = await booked(s, false);
+    const next = await otherCaddie(s);
+    push.state.failNext = new Error('FCM is down');
+
+    const res = await reassign(s, id, next.id);
+    expect(res.status).toBe(200);
+    await notifier.idle();
+
+    expect(push.sent).toHaveLength(2);
+    const failed = logLines.filter((l) => l.message === 'push failed');
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({ severity: 'ERROR', bookingId: id });
+    const [row] = await db().select().from(bookings).where(eq(bookings.id, id));
+    expect(row!.caddieId).toBe(next.id);
   });
 });

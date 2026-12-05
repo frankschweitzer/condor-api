@@ -5,6 +5,7 @@ import { bookings, caddieAffiliations, clubs } from '../db/schema/index.js';
 import type { Booking } from '../db/zod.js';
 import { AppError, NotFoundError } from '../http/errors.js';
 import type { Logger } from '../logger.js';
+import { noopNotifier, type Notifier } from '../notifications/notifier.js';
 import { reassignTransition } from './booking-transitions.js';
 import {
   assertNotOwnCaddieProfile,
@@ -219,14 +220,20 @@ export async function reassignBooking(
 }
 
 /**
- * Side effects after a reassign is committed. Hook for later tickets; must
- * not throw into the request (the change is already stored).
- *   BE-23: notify the new caddie (new request, as afterBookingRequested), the
- *          previous caddie (taken off the booking) and the golfer.
+ * Side effects after a reassign is committed. Must not throw into the
+ * request (the change is already stored).
+ *   BE-23: push to the new caddie (a new request to accept), the golfer
+ *          (their caddie changed) and the previous caddie (taken off the
+ *          booking), best effort; see Notifier. A no-op retry (changed:
+ *          false) never reaches this hook.
  *   BE-19: replace the expiry Cloud Task: delete the old one if `previous`
  *          was `requested`, enqueue one at booking.expiresAt.
  */
-export async function afterBookingReassigned(result: ReassignResult, log: Logger): Promise<void> {
+export async function afterBookingReassigned(
+  result: ReassignResult,
+  log: Logger,
+  notifier: Notifier = noopNotifier,
+): Promise<void> {
   const { booking, previous } = result;
   log.info(
     {
@@ -242,4 +249,7 @@ export async function afterBookingReassigned(result: ReassignResult, log: Logger
     },
     'booking reassigned',
   );
+  await notifier.bookingEvents(['assigned', 'reassigned', 'unassigned'], booking.id, log, {
+    previousCaddieId: previous.caddieId,
+  });
 }

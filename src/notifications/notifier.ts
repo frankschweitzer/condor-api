@@ -17,6 +17,10 @@ import type { PushMessage, PushSender } from './push.js';
  *   declined  → golfer (pick another caddie)
  *   cancelled → caddie (the golfer withdrew or cancelled)
  *   expired   → golfer (BE-19: the caddie didn't answer in time)
+ * and for the club's reassign (BE-20), three pushes:
+ *   assigned   → the new caddie (a new request: respond within the window)
+ *   reassigned → golfer (who their caddie is now)
+ *   unassigned → the previous caddie (taken off the booking)
  */
 export const bookingEventRecipient = {
   requested: 'caddie',
@@ -24,8 +28,17 @@ export const bookingEventRecipient = {
   declined: 'golfer',
   cancelled: 'caddie',
   expired: 'golfer',
-} as const satisfies Record<string, 'golfer' | 'caddie'>;
+  assigned: 'caddie',
+  reassigned: 'golfer',
+  unassigned: 'previousCaddie',
+} as const satisfies Record<string, Recipient>;
 export type BookingEvent = keyof typeof bookingEventRecipient;
+export type Recipient = 'golfer' | 'caddie' | 'previousCaddie';
+
+export interface BookingEventOptions {
+  /** The caddie the booking was taken from; required for `unassigned`. */
+  previousCaddieId?: string;
+}
 
 export interface Notifier {
   /**
@@ -34,6 +47,16 @@ export interface Notifier {
    * a send still running then finishes in the background.
    */
   bookingEvent(event: BookingEvent, bookingId: string, log: Logger): Promise<void>;
+  /**
+   * Several events of one booking change (a reassign), each its own push: one
+   * failing doesn't stop the others. Same never-reject / wait rules.
+   */
+  bookingEvents(
+    events: BookingEvent[],
+    bookingId: string,
+    log: Logger,
+    options?: BookingEventOptions,
+  ): Promise<void>;
   /** Resolves once every send started so far has settled (tests, shutdown). */
   idle(): Promise<void>;
 }
@@ -41,6 +64,7 @@ export interface Notifier {
 /** Sends nothing: the default when an app is built without a notifier (most tests). */
 export const noopNotifier: Notifier = {
   bookingEvent: async () => {},
+  bookingEvents: async () => {},
   idle: async () => {},
 };
 
@@ -53,12 +77,18 @@ export interface BookingContext {
   club: { name: string; timezone: string };
   golfer: { name: string; userId: string };
   caddie: { name: string; userId: string };
+  /** Set for reassign events: the caddie the booking was taken from. */
+  previousCaddie?: { name: string; userId: string };
 }
 
 const golfer = aliasedTable(golfers, 'notify_golfer');
 const caddie = aliasedTable(caddies, 'notify_caddie');
 
-async function loadContext(db: Db, bookingId: string): Promise<BookingContext | undefined> {
+async function loadContext(
+  db: Db,
+  bookingId: string,
+  { previousCaddieId }: BookingEventOptions = {},
+): Promise<BookingContext | undefined> {
   const [row] = await db
     .select({
       bookingId: bookings.id,
@@ -74,7 +104,12 @@ async function loadContext(db: Db, bookingId: string): Promise<BookingContext | 
     .innerJoin(golfer, eq(golfer.id, bookings.golferId))
     .innerJoin(caddie, eq(caddie.id, bookings.caddieId))
     .where(eq(bookings.id, bookingId));
-  return row;
+  if (!row || !previousCaddieId) return row;
+  const [previousCaddie] = await db
+    .select({ name: caddies.name, userId: caddies.userId })
+    .from(caddies)
+    .where(eq(caddies.id, previousCaddieId));
+  return { ...row, previousCaddie };
 }
 
 /** "Sat, Mar 13, 8:00 AM" in the club's timezone. */
@@ -125,6 +160,26 @@ export function bookingMessage(event: BookingEvent, ctx: BookingContext): PushMe
         body: `${ctx.caddie.name} didn’t respond in time for your round, ${round}. Pick another caddie.`,
         data,
       };
+    case 'assigned': {
+      const by = ctx.expiresAt ? ` Respond by ${clubTime(ctx.expiresAt, tz, false)}.` : '';
+      return {
+        title: 'New loop request',
+        body: `${ctx.club.name} asked you to caddie for ${ctx.golfer.name}, ${clubTime(ctx.teeTime, tz)}.${by}`,
+        data,
+      };
+    }
+    case 'reassigned':
+      return {
+        title: 'Caddie changed',
+        body: `${ctx.club.name} moved your round, ${round}, to ${ctx.caddie.name}. Waiting for them to accept.`,
+        data,
+      };
+    case 'unassigned':
+      return {
+        title: 'Loop reassigned',
+        body: `${ctx.club.name} moved ${ctx.golfer.name}’s round, ${clubTime(ctx.teeTime, tz)}, to another caddie. You’re no longer on it.`,
+        data,
+      };
   }
 }
 
@@ -138,43 +193,71 @@ export interface NotifierOptions {
 export function createNotifier({ db, sender, waitMs = 2000 }: NotifierOptions): Notifier {
   const pending = new Set<Promise<void>>();
 
-  async function send(event: BookingEvent, bookingId: string, log: Logger): Promise<void> {
-    const ctx = await loadContext(db, bookingId);
-    if (!ctx) return;
+  async function sendOne(event: BookingEvent, ctx: BookingContext, log: Logger): Promise<void> {
     const side = bookingEventRecipient[event];
-    const tokens = await tokensForUsers(db, [ctx[side].userId]);
-    const fields = { bookingId, event, recipient: side };
-    if (!tokens.length) {
-      log.info(fields, 'push skipped: recipient has no registered devices');
-      return;
+    const fields = { bookingId: ctx.bookingId, event, recipient: side };
+    try {
+      const to = ctx[side];
+      if (!to) {
+        log.warn(fields, 'push skipped: recipient unknown');
+        return;
+      }
+      const tokens = await tokensForUsers(db, [to.userId]);
+      if (!tokens.length) {
+        log.info(fields, 'push skipped: recipient has no registered devices');
+        return;
+      }
+      const result = await sender.send(tokens, bookingMessage(event, ctx));
+      const dropped = await dropDeviceTokens(db, result.invalidTokens);
+      log.info(
+        { ...fields, sent: result.successCount, failed: result.failureCount, dropped },
+        'push sent',
+      );
+    } catch (err) {
+      log.error({ err, ...fields }, 'push failed');
     }
-    const result = await sender.send(tokens, bookingMessage(event, ctx));
-    const dropped = await dropDeviceTokens(db, result.invalidTokens);
-    log.info(
-      { ...fields, sent: result.successCount, failed: result.failureCount, dropped },
-      'push sent',
-    );
+  }
+
+  async function send(
+    events: BookingEvent[],
+    bookingId: string,
+    log: Logger,
+    options?: BookingEventOptions,
+  ): Promise<void> {
+    try {
+      const ctx = await loadContext(db, bookingId, options);
+      if (!ctx) return;
+      await Promise.all(events.map((event) => sendOne(event, ctx, log)));
+    } catch (err) {
+      log.error({ err, bookingId, events }, 'push failed');
+    }
+  }
+
+  async function bookingEvents(
+    events: BookingEvent[],
+    bookingId: string,
+    log: Logger,
+    options?: BookingEventOptions,
+  ): Promise<void> {
+    const task = send(events, bookingId, log, options);
+    pending.add(task);
+    void task.finally(() => pending.delete(task));
+
+    let timer: NodeJS.Timeout | undefined;
+    const waited = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), waitMs);
+      timer.unref();
+    });
+    const outcome = await Promise.race([task, waited]);
+    clearTimeout(timer);
+    if (outcome === 'timeout') {
+      log.warn({ bookingId, events, waitMs }, 'push still sending; responding without it');
+    }
   }
 
   return {
-    async bookingEvent(event, bookingId, log) {
-      const task = send(event, bookingId, log).catch((err: unknown) => {
-        log.error({ err, bookingId, event }, 'push failed');
-      });
-      pending.add(task);
-      void task.finally(() => pending.delete(task));
-
-      let timer: NodeJS.Timeout | undefined;
-      const waited = new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => resolve('timeout'), waitMs);
-        timer.unref();
-      });
-      const outcome = await Promise.race([task, waited]);
-      clearTimeout(timer);
-      if (outcome === 'timeout') {
-        log.warn({ bookingId, event, waitMs }, 'push still sending; responding without it');
-      }
-    },
+    bookingEvents,
+    bookingEvent: (event, bookingId, log) => bookingEvents([event], bookingId, log),
     async idle() {
       while (pending.size) await Promise.allSettled([...pending]);
     },

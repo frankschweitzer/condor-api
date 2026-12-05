@@ -251,13 +251,16 @@ Booking events push to the other side's devices through Firebase Cloud Messaging
 - `GET /me/device-tokens`: `{ items: [{ token, platform, lastSeenAt, createdAt }] }`, most recently seen first.
 - `DELETE /me/device-tokens/:token` (on sign-out, URL-encoded): **204**, also when the token isn't the caller's or is unknown.
 
-| Event                          | Push to | Title              |
-| ------------------------------ | ------- | ------------------ |
-| `POST /bookings` (new request) | caddie  | New loop request   |
-| accept                         | golfer  | Caddie confirmed   |
-| decline                        | golfer  | Caddie unavailable |
-| cancel                         | caddie  | Loop cancelled     |
-| timeout (BE-19, not wired yet) | golfer  | Request expired    |
+| Event                          | Push to         | Title              |
+| ------------------------------ | --------------- | ------------------ |
+| `POST /bookings` (new request) | caddie          | New loop request   |
+| accept                         | golfer          | Caddie confirmed   |
+| decline                        | golfer          | Caddie unavailable |
+| cancel                         | caddie          | Loop cancelled     |
+| timeout (BE-19, not wired yet) | golfer          | Request expired    |
+| reassign (club)                | new caddie      | New loop request   |
+| reassign (club)                | golfer          | Caddie changed     |
+| reassign (club)                | previous caddie | Loop reassigned    |
 
 Every push carries `data: { type: 'booking.<event>', bookingId, status }` for the app to open the booking. Pushes are sent after the booking change is committed and are best effort: a failure is logged (`push failed`) and never changes the response; a slow send holds the response for at most 2 s, then finishes in the background. Tokens FCM reports as unregistered or invalid are deleted. Senders live in `src/notifications/` behind the `PushSender` interface; tests use `fakePushSender()` (test/helpers/push.ts) and never send real pushes. Locally (`demo-condor`) pushes are only logged.
 
