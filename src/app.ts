@@ -9,6 +9,7 @@ import { healthRouter } from './routes/health.js';
 import { internalRouter, type InternalDeps } from './routes/internal.js';
 import { meRouter } from './routes/me.js';
 import { membershipsRouter } from './routes/memberships.js';
+import { searchRouter } from './routes/search.js';
 
 export interface AppOptions {
   /** Defaults to an info logger on stdout (silent under Vitest). */
@@ -33,6 +34,7 @@ export function createApp({ logger, api }: AppOptions = {}) {
   if (api) app.use(availabilityRouter(api)); // before /caddies, same reason
   if (api) app.use('/caddies', caddiesRouter(api));
   if (api) app.use(membershipsRouter(api)); // before /clubs: that router authenticates every path
+  if (api) app.use(searchRouter(api)); // before /clubs, same reason
   if (api) app.use('/clubs', clubsRouter(api));
   if (api) app.use(meRouter(api));
 
