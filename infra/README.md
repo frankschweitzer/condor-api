@@ -157,6 +157,19 @@ terraform -chdir=infra fmt -check -recursive
 terraform -chdir=infra/envs/dev init -backend=false && terraform -chdir=infra/envs/dev validate
 ```
 
+CI runs the same checks for `bootstrap`, `envs/dev` and `envs/prod` (see the CI section of the root README).
+
+### Provider lock files
+
+CI runs on Linux and runs `terraform init` with `-lockfile=readonly`. That fails if a `.terraform.lock.hcl` lacks the provider's linux_amd64 checksum. `terraform init` on a Mac records only the Mac checksum. So after you add or upgrade a provider (or create a new root), record every platform in each root you changed, then commit the lock file:
+
+```bash
+terraform -chdir=infra/envs/dev providers lock \
+  -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64
+```
+
+The root needs a prior `terraform init` (`-backend=false` is fine) so its modules are installed.
+
 ## Safety
 
 - Projects have `deletion_policy = "PREVENT"`, so `terraform destroy` will not delete them.
