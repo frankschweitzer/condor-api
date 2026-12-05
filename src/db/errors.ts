@@ -17,3 +17,9 @@ export function isCaddieDoubleBooked(err: unknown): boolean {
   const pg = pgErrorOf(err);
   return pg?.code === '23P01' && pg.constraint === 'bookings_no_caddie_overlap';
 }
+
+/** SQLSTATE 23505 (unique_violation), optionally on one named constraint. */
+export function isUniqueViolation(err: unknown, constraint?: string): boolean {
+  const pg = pgErrorOf(err);
+  return pg?.code === '23505' && (constraint === undefined || pg.constraint === constraint);
+}

@@ -2,13 +2,19 @@ import express from 'express';
 import { createLogger, httpLogger, type Logger } from './logger.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import { healthRouter } from './routes/health.js';
+import { internalRouter, type InternalDeps } from './routes/internal.js';
 
 export interface AppOptions {
   /** Defaults to an info logger on stdout (silent under Vitest). */
   logger?: Logger;
+  /**
+   * Database and Firebase clients for the authenticated API. Without them only
+   * /healthz is served (tests that need no database).
+   */
+  api?: InternalDeps;
 }
 
-export function createApp({ logger }: AppOptions = {}) {
+export function createApp({ logger, api }: AppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   // Request ID + access log first, so every later middleware has req.id / req.log.
@@ -16,6 +22,7 @@ export function createApp({ logger }: AppOptions = {}) {
   app.use(express.json());
 
   app.use(healthRouter);
+  if (api) app.use('/internal', internalRouter(api));
 
   app.use(notFound);
   app.use(errorHandler);
