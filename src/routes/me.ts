@@ -35,7 +35,7 @@ export function meRouter({ db, verifier }: MeDeps) {
     res.json(await buildMe(db, authOf(req)));
   });
 
-  /** Become a golfer. 409 `golfer_exists` if already one. */
+  /** Become a golfer. 409 `golfer_profile_exists` if already one. */
   router.post('/golfers/me', auth, validate({ body: createGolferInput }), async (req, res) => {
     const golfer = await createGolfer(db, authOf(req).user.id, req.body);
     req.log.info({ golferId: golfer.id }, 'golfer profile created');

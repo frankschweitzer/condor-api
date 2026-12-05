@@ -16,10 +16,18 @@ const editable = {
   photoUrl: true,
 } as const;
 
+// Strict like the caddie (BE-11) and club (BE-12) bodies: an unknown or
+// server-owned key (id, userId, ...) is a 400, never silently ignored.
+
 /** Body of POST /golfers/me. */
-export const createGolferInput = golferInsertSchema.pick(editable);
-/** Body of PATCH /golfers/me: any subset; nullable fields accept null to clear them. */
-export const updateGolferInput = golferUpdateSchema.pick(editable);
+export const createGolferInput = golferInsertSchema.pick(editable).strict();
+/** Body of PATCH /golfers/me: any non-empty subset; nullable fields accept null to clear them. */
+export const updateGolferInput = golferUpdateSchema
+  .pick(editable)
+  .strict()
+  .refine((body) => Object.values(body).some((v) => v !== undefined), {
+    message: 'Provide at least one field to update',
+  });
 
 /** A golfer profile as the API returns it (GET /me, POST/PATCH /golfers/me). */
 export type GolferView = Golfer & { favoriteCaddieIds: string[] };
@@ -48,7 +56,7 @@ function rethrowUnknownHomeClub(err: unknown): never {
   throw err;
 }
 
-/** Create the caller's golfer profile. 409 `golfer_exists` if they already have one. */
+/** Create the caller's golfer profile. 409 `golfer_profile_exists` if they already have one. */
 export async function createGolfer(
   db: Db,
   userId: string,
@@ -62,7 +70,12 @@ export async function createGolfer(
     return { ...golfer!, favoriteCaddieIds: [] };
   } catch (err) {
     if (isUniqueViolation(err, 'golfers_user_id_unique')) {
-      throw new ConflictError('You already have a golfer profile', { code: 'golfer_exists' });
+      throw new ConflictError(
+        'You already have a golfer profile; use PATCH /golfers/me to change it',
+        {
+          code: 'golfer_profile_exists',
+        },
+      );
     }
     rethrowUnknownHomeClub(err);
   }
@@ -74,13 +87,9 @@ export async function updateGolfer(
   golferId: string,
   input: z.output<typeof updateGolferInput>,
 ): Promise<GolferView> {
-  const changes = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
   let golfer: Golfer | undefined;
   try {
-    golfer =
-      Object.keys(changes).length === 0
-        ? await db.query.golfers.findFirst({ where: eq(golfers.id, golferId) })
-        : (await db.update(golfers).set(changes).where(eq(golfers.id, golferId)).returning())[0];
+    [golfer] = await db.update(golfers).set(input).where(eq(golfers.id, golferId)).returning();
   } catch (err) {
     rethrowUnknownHomeClub(err);
   }

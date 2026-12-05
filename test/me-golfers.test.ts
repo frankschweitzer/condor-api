@@ -150,12 +150,31 @@ describe('GET /me', () => {
   });
 });
 
+describe('GET /me matches the caddie (BE-11) and club (BE-12) endpoints', () => {
+  it('caddie: same object as POST /caddies/me returned', async () => {
+    const { token } = await newGolfer();
+    const created = await post('/caddies/me', token, { name: 'Gil Caddie', yearsExperience: 3 });
+    expect(created.status).toBe(201);
+    const me = await get('/me', token);
+    expect(me.body.roles).toEqual(['caddie', 'golfer']);
+    expect(me.body.caddie).toEqual(created.body);
+  });
+
+  it('club: same object as GET /clubs/me', async () => {
+    const token = identity();
+    await insertClub(token);
+    const club = await get('/clubs/me', token);
+    expect(club.status).toBe(200);
+    expect((await get('/me', token)).body.club).toEqual(club.body);
+  });
+});
+
 describe('POST /golfers/me', () => {
-  it('409 golfer_exists the second time', async () => {
+  it('409 golfer_profile_exists the second time', async () => {
     const { token } = await newGolfer();
     const res = await post('/golfers/me', token, golferBody);
     expect(res.status).toBe(409);
-    expect(res.body.error.code).toBe('golfer_exists');
+    expect(res.body.error.code).toBe('golfer_profile_exists');
   });
 
   it('400 with field details for invalid input, and creates nothing', async () => {
@@ -173,15 +192,18 @@ describe('POST /golfers/me', () => {
     expect((await get('/me', token)).body.golfer).toBeNull();
   });
 
-  it('ignores server-owned fields (userId, id) in the body', async () => {
+  it('400 for server-owned or unknown fields (userId, email), and creates nothing', async () => {
     const token = identity();
     const res = await post('/golfers/me', token, {
       ...golferBody,
-      id: randomUUID(),
       userId: randomUUID(),
+      email: 'x@example.com',
     });
-    expect(res.status).toBe(201);
-    expect(res.body.userId).toBe((await get('/me', token)).body.user.id);
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual([
+      expect.objectContaining({ source: 'body', code: 'unrecognized_keys' }),
+    ]);
+    expect((await get('/me', token)).body.golfer).toBeNull();
   });
 
   it('accepts a home club and a plus handicap; 400 for an unknown home club', async () => {
@@ -227,11 +249,12 @@ describe('PATCH /golfers/me', () => {
     expect((await get('/me', token)).body.golfer).toEqual(res.body);
   });
 
-  it('an empty body changes nothing and returns the profile', async () => {
-    const { token, golfer } = await newGolfer();
-    const res = await patch('/golfers/me', token, {});
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual(golfer);
+  it('400 for an empty body or an unknown field', async () => {
+    const { token } = await newGolfer();
+    expect((await patch('/golfers/me', token, {})).status).toBe(400);
+    const res = await patch('/golfers/me', token, { userId: randomUUID() });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0]).toMatchObject({ code: 'unrecognized_keys' });
   });
 
   it('400 for invalid values (name cannot be cleared)', async () => {
