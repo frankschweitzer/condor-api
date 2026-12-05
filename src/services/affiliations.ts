@@ -342,3 +342,42 @@ export async function updateClubAffiliation(
     { code: 'affiliation_removed', details: { status: existing.status } },
   );
 }
+
+// ---- Checks for other features ----
+
+/**
+ * The caddie's affiliation status at a club, or null if they never applied.
+ * "Approved" is what lets a caddie publish availability (BE-15) and appear in
+ * search (BE-16, which also needs caddies.status = 'active').
+ */
+export async function affiliationStatusAt(
+  db: Db,
+  caddieId: string,
+  clubId: string,
+): Promise<AffiliationStatus | null> {
+  const row = await db.query.caddieAffiliations.findFirst({
+    where: and(eq(caddieAffiliations.caddieId, caddieId), eq(caddieAffiliations.clubId, clubId)),
+    columns: { status: true },
+  });
+  return row?.status ?? null;
+}
+
+/**
+ * 409 `affiliation_not_approved` unless the caddie is on the club's roster
+ * (approved). details.status is their current status there, or null if they
+ * never applied. Use before a caddie acts at a club:
+ *
+ *   await assertApprovedAffiliation(db, profileOf(req, 'caddie').id, clubId);
+ */
+export async function assertApprovedAffiliation(
+  db: Db,
+  caddieId: string,
+  clubId: string,
+): Promise<void> {
+  const status = await affiliationStatusAt(db, caddieId, clubId);
+  if (status === 'approved') return;
+  throw new ConflictError('You must be on this club’s approved roster first', {
+    code: 'affiliation_not_approved',
+    details: { clubId, status },
+  });
+}
