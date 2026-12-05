@@ -67,7 +67,7 @@ export type BookingView = Booking & {
 const bookingCaddie = aliasedTable(caddies, 'booking_caddie');
 const bookingGolfer = aliasedTable(golfers, 'booking_golfer');
 
-async function selectViews(
+export async function selectViews(
   db: Db,
   where: SQL | undefined,
   page?: ListBookingsQuery,
@@ -133,7 +133,8 @@ const refusals: Record<UnavailableReason, { status: 409 | 422; code: string; mes
   },
 };
 
-function refusal(reason: UnavailableReason): AppError {
+/** The 409 / 422 for a failed availability rule (shared with BE-20's reassign). */
+export function refusal(reason: UnavailableReason): AppError {
   const { status, code, message } = refusals[reason];
   return new AppError(status, code, message, { details: { reason } });
 }
@@ -249,7 +250,8 @@ export async function createBookingRequest(
   }
 }
 
-async function assertNotOwnCaddieProfile(db: Db, golferId: string, caddieId: string) {
+/** 422 `cannot_book_self` when the caddie profile belongs to the golfer's own user. */
+export async function assertNotOwnCaddieProfile(db: Db, golferId: string, caddieId: string) {
   const [self] = await db
     .select({ one: sql`1` })
     .from(golfers)
