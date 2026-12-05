@@ -82,6 +82,15 @@ A user can hold several profiles (e.g. golfer and caddie). Memberships and affil
 | `npm run db:custom`   | Create an empty hand-written migration      |
 | `npm run db:studio`   | Open Drizzle Studio                         |
 
+## CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`:
+
+- **Lint, test, build:** Node from `.nvmrc`, `npm ci`, `npm run lint`, `npm run db:migrate`, `npm test`, `npm run build`, against a Postgres 17 service container matching `docker-compose.yml`.
+- **Terraform fmt + validate:** `terraform fmt -check -recursive infra`, then `init -backend=false` and `validate` in `infra/bootstrap`, `infra/envs/dev` and `infra/envs/prod`. No GCP credentials are used.
+
+Actions are pinned to commit SHAs, the token is read-only, and a newer push cancels the older run. Deploys (image to Artifact Registry, migrations, Cloud Run, Workload Identity Federation) are not set up yet; they wait on Cloud SQL, Cloud Run and Artifact Registry (INFRA-2/3/4). Requiring these checks before merge is a branch-protection setting in GitHub (Settings → Branches), not part of the repo.
+
 ## Configuration
 
 Environment variables are parsed with Zod in `src/config/env.ts`. The process exits at startup if any are invalid.
