@@ -1,6 +1,7 @@
 import express from 'express';
 import { createLogger, httpLogger, type Logger } from './logger.js';
 import { errorHandler, notFound } from './middleware/errors.js';
+import { affiliationsRouter } from './routes/affiliations.js';
 import { caddiesRouter } from './routes/caddies.js';
 import { clubsRouter } from './routes/clubs.js';
 import { healthRouter } from './routes/health.js';
@@ -27,6 +28,7 @@ export function createApp({ logger, api }: AppOptions = {}) {
 
   app.use(healthRouter);
   if (api) app.use('/internal', internalRouter(api));
+  if (api) app.use(affiliationsRouter(api)); // before /caddies and /clubs: they authenticate router-wide
   if (api) app.use('/caddies', caddiesRouter(api));
   if (api) app.use(membershipsRouter(api)); // before /clubs: that router authenticates every path
   if (api) app.use('/clubs', clubsRouter(api));

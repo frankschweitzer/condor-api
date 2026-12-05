@@ -181,6 +181,16 @@ A golfer can belong to several clubs, as `member` or `guest`. Clubs approve memb
 
 Search and booking code checks membership with `isActiveMember(db, golferId, clubId)` or `assertActiveMember(...)` (403 `membership_required`, `details: { clubId, status }`) from `src/services/memberships.ts`.
 
+### Caddie affiliations
+
+A caddie applies to a club; the club approves or removes them and may set a club-defined `level` (e.g. A, B, honor). The caddie sets a suggested rate per club, which golfers see. Routes in `src/routes/affiliations.ts`, all behind a Firebase ID token:
+
+- `POST /clubs/:id/affiliations` (caddie only): apply. Optional body `suggestedRateCents` (integer 0–100000 or `null`); anything else is a 400. Returns **201** with the `pending` affiliation and `club: { id, name, logoUrl, timezone }`. 404 `club_not_found`; 409 `affiliation_pending` or `affiliation_approved` (`details.affiliationId`). A `removed` caddie may apply again: the row goes back to `pending`, keeping its level and loop count.
+- `GET /caddies/me/affiliations?status=&limit=&offset=` (caddie only): the caller's affiliations, oldest first.
+- `PUT /caddies/me/clubs/:id/rate` (caddie only): body `{ suggestedRateCents }` (`null` clears it). Allowed while `pending` or `approved`. 404 `affiliation_not_found` if never applied; 409 `affiliation_removed`.
+- `GET /clubs/me/affiliations?status=&limit=&offset=` (club login only): applications and roster, oldest first, each with `caddie: { id, name, photoUrl, bio, yearsExperience, ratingAvg, ratingCount, status }`.
+- `PATCH /clubs/me/affiliations/:id` (club login only): any of `status` (`approved` or `removed`) and `level` (`null` clears it); at least one. Allowed status changes: pending → approved, pending → removed (reject), approved → removed. Setting the current status is a no-op. Approving a removed caddie is 409 `affiliation_removed`: they must apply again. An affiliation of another club is 404 `affiliation_not_found`.
+
 ### Local: Firebase Auth emulator
 
 The emulator runs Firebase Auth on your machine with fake users. Nothing touches GCP and no SMS is sent (phone codes are printed in the emulator UI and log). A project ID starting with `demo-` tells Firebase tools there is no real project behind it.
