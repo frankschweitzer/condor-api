@@ -19,7 +19,7 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
 
 // CLI: `npm run db:migrate`
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { DATABASE_URL } = loadEnv();
+  const { DATABASE_URL } = loadEnv(process.env, { requireFirebase: false });
   const { host, pathname } = new URL(DATABASE_URL);
   console.log(`Migrating ${host}${pathname} ...`);
   runMigrations(DATABASE_URL)

@@ -95,16 +95,18 @@ Actions are pinned to commit SHAs, the token is read-only, and a newer push canc
 
 Environment variables are parsed with Zod in `src/config/env.ts`. The process exits at startup if any are invalid.
 
-| Var            | Default                                          | Notes                                                              |
-| -------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
-| `NODE_ENV`     | `development`                                    | `development` \| `test` \| `production`                            |
-| `PORT`         | `8080`                                           | Cloud Run sets this                                                |
-| `LOG_LEVEL`    | `info`                                           | `debug` \| `info` \| `warn` \| `error`                             |
-| `DATABASE_URL` | `postgres://condor:condor@localhost:5432/condor` | Required in `production`; must be `postgres://` or `postgresql://` |
+| Var                           | Default                                          | Notes                                                                                                                                   |
+| ----------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                    | `development`                                    | `development` \| `test` \| `production`                                                                                                 |
+| `PORT`                        | `8080`                                           | Cloud Run sets this                                                                                                                     |
+| `LOG_LEVEL`                   | `info`                                           | `debug` \| `info` \| `warn` \| `error`                                                                                                  |
+| `DATABASE_URL`                | `postgres://condor:condor@localhost:5432/condor` | Required in `production`; must be `postgres://` or `postgresql://`                                                                      |
+| `FIREBASE_PROJECT_ID`         | none                                             | Required except under `NODE_ENV=test`. Project whose ID tokens are accepted: `demo-condor` with the emulator, `condor-dev-0fa3` for dev |
+| `FIREBASE_AUTH_EMULATOR_HOST` | none                                             | `host:port` of the Firebase Auth emulator, e.g. `127.0.0.1:9099`. Refused in `production`                                               |
 
 ## Auth (Firebase)
 
-Clients sign in with Firebase Auth and send the Firebase **ID token** as `Authorization: Bearer <token>`. The API verifies it with `firebase-admin` (ticket BE-8). Firebase is set up by Terraform in `infra/` (see [infra/README.md](infra/README.md#firebase-auth)).
+Clients sign in with Firebase Auth and send the Firebase **ID token** as `Authorization: Bearer <token>`. The API verifies it with `firebase-admin` (`src/middleware/auth.ts`, see [Protecting routes](#protecting-routes)). Firebase is set up by Terraform in `infra/` (see [infra/README.md](infra/README.md#firebase-auth)).
 
 | Environment | Firebase project   | How the API gets credentials                                                       |
 | ----------- | ------------------ | ---------------------------------------------------------------------------------- |
@@ -113,6 +115,29 @@ Clients sign in with Firebase Auth and send the Firebase **ID token** as `Author
 | Cloud Run   | `condor-<env>-...` | ADC from the Cloud Run service account (no key files)                              |
 
 Never create or commit service-account key files. `verifyIdToken()` needs only the project ID: it checks the token signature against Google's public certificates. Credentials are needed only for admin calls (creating users, setting custom claims such as `role: operator`, e.g. `npm run create-club`).
+
+### Protecting routes
+
+```ts
+import { authenticate, requireGolfer, requireOperator, profileOf } from './middleware/auth.js';
+import { createFirebaseVerifier } from './auth/verifier.js';
+
+const verifier = createFirebaseVerifier({
+  projectId: env.FIREBASE_PROJECT_ID!,
+  emulatorHost: env.FIREBASE_AUTH_EMULATOR_HOST,
+});
+router.use(authenticate({ verifier, db }));
+router.post('/bookings', requireGolfer, (req, res) => {
+  const golfer = profileOf(req, 'golfer'); // non-null after requireGolfer
+});
+router.post('/internal/clubs', requireOperator, handler);
+```
+
+- `authenticate()` returns **401** for a missing or malformed header (`token_missing` / `token_invalid`) and for an invalid or expired token (`token_invalid` / `token_expired`), in the usual `{ error: { code, message } }` format. A failure that is not the caller's fault (e.g. Google's keys can't be fetched) is a 500.
+- On success it sets `req.auth`: `uid`, `claims` (all token claims), `user` (the `users` row), `golfer` / `caddie` / `club` (profile rows or `null`) and `roles`.
+- **First request creates the `users` row** (from the token's uid, email and phone), so `req.auth.user` is never missing. A new account has no profiles and no roles until sign-up (BE-10) or club onboarding (BE-9) adds one.
+- Guards return **403** (`forbidden`, `details.requiredRoles`): `requireGolfer`, `requireCaddie`, `requireClub` (a profile row exists), `requireOperator` (custom claim `role: 'operator'`), or `requireRole('golfer', 'caddie')` for any of several. A guard without `authenticate()` in front fails closed with 401.
+- Tests pass a fake `TokenVerifier` instead of firebase-admin (`test/helpers/auth.ts`). `test/auth-emulator.test.ts` runs against the emulator only when `FIREBASE_AUTH_EMULATOR_HOST` is set.
 
 ### Local: Firebase Auth emulator
 
