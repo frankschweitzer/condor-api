@@ -93,6 +93,59 @@ Environment variables are parsed with Zod in `src/config/env.ts`. The process ex
 | `LOG_LEVEL`    | `info`                                           | `debug` \| `info` \| `warn` \| `error`                             |
 | `DATABASE_URL` | `postgres://condor:condor@localhost:5432/condor` | Required in `production`; must be `postgres://` or `postgresql://` |
 
+## Auth (Firebase)
+
+Clients sign in with Firebase Auth and send the Firebase **ID token** as `Authorization: Bearer <token>`. The API verifies it with `firebase-admin` (ticket BE-8). Firebase is set up by Terraform in `infra/` (see [infra/README.md](infra/README.md#firebase-auth)).
+
+| Environment | Firebase project   | How the API gets credentials                                                       |
+| ----------- | ------------------ | ---------------------------------------------------------------------------------- |
+| Local       | `demo-condor`      | Auth emulator, no credentials (`FIREBASE_AUTH_EMULATOR_HOST`)                      |
+| Local (dev) | `condor-dev-0fa3`  | Your own Application Default Credentials (`gcloud auth application-default login`) |
+| Cloud Run   | `condor-<env>-...` | ADC from the Cloud Run service account (no key files)                              |
+
+Never create or commit service-account key files. `verifyIdToken()` needs only the project ID: it checks the token signature against Google's public certificates. Credentials are needed only for admin calls (creating users, setting custom claims such as `role: operator`, e.g. `npm run create-club`).
+
+### Local: Firebase Auth emulator
+
+The emulator runs Firebase Auth on your machine with fake users. Nothing touches GCP and no SMS is sent (phone codes are printed in the emulator UI and log). A project ID starting with `demo-` tells Firebase tools there is no real project behind it.
+
+```bash
+npx firebase-tools@latest emulators:start --only auth --project demo-condor
+```
+
+Needs Java 11+ (`brew install openjdk`). Auth runs at `127.0.0.1:9099`, the emulator UI at <http://127.0.0.1:4000> (ports are in `firebase.json`). Data is wiped on stop; add `--import ./.emulator-data --export-on-exit` to keep it.
+
+Point the API at it (`firebase-admin` picks this up automatically):
+
+```bash
+FIREBASE_PROJECT_ID=demo-condor
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099
+```
+
+Get an ID token for a test user from the emulator (the API key can be any string):
+
+```bash
+curl -s -X POST 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake' \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"golfer@example.com","password":"secret123","returnSecureToken":true}' | jq -r .idToken
+```
+
+Use `accounts:signInWithPassword` with the same body to sign in again. Web clients call `connectAuthEmulator(auth, "http://127.0.0.1:9099")`.
+
+### Local against the real dev project
+
+```bash
+gcloud auth application-default login
+gcloud auth application-default set-quota-project condor-dev-0fa3   # Firebase admin APIs need a quota project with user credentials
+FIREBASE_PROJECT_ID=condor-dev-0fa3
+```
+
+Leave `FIREBASE_AUTH_EMULATOR_HOST` unset. To get a real dev ID token, sign in through the REST API with the dev web app's API key (`terraform -chdir=infra/envs/dev output firebase_web_config`), as in [infra/README.md](infra/README.md#getting-an-id-token-in-dev).
+
+### Cloud Run
+
+Do not set `GOOGLE_APPLICATION_CREDENTIALS`. `firebase-admin`'s `applicationDefault()` uses the service's runtime service account. Verifying tokens needs no IAM role; admin calls (create users, custom claims) need `roles/firebaseauth.admin` on the project, to be granted when the Cloud Run service account is created (INFRA-3/4).
+
 ## Layout
 
 ```

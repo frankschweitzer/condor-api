@@ -12,13 +12,14 @@ infra/
     prod/                 # per-environment resources for condor-prod
   modules/
     project-apis/         # enables the APIs every Condor environment needs
+    firebase-auth/        # Firebase, Firebase Auth (Identity Platform) config, web app
 ```
 
 | Root module | State location                                    | Creates                                                                                                |
 | ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket |
-| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs on the dev project                                                                                |
-| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs on the prod project                                                                               |
+| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth on the dev project                                                      |
+| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                   |
 
 The state bucket lives in the prod project in `us-central1` (inside the Cloud Storage free tier) and has versioning on, uniform bucket-level access, public access prevention, and keeps the last 20 old versions of each state file.
 
@@ -94,6 +95,58 @@ terraform apply
 ```
 
 Each env reads its project ID from the bootstrap state (`terraform_remote_state`), so IDs are never copied by hand.
+
+## Firebase Auth
+
+`modules/firebase-auth` (used by `envs/dev` and `envs/prod`) creates:
+
+- `google_firebase_project`: adds Firebase to the GCP project.
+- `google_identity_platform_config`: Firebase Auth settings. Email sign-in on (password **and** passwordless email link). Phone sign-in off unless `enable_phone_auth = true`. SMS only to the regions in `sms_allowed_regions` (default `US`). Authorized domains: `<project>.firebaseapp.com`, `<project>.web.app`, plus `localhost` and `app.condorcaddies.com` in dev, `app.condorcaddies.com` in prod.
+- `google_firebase_web_app` `condor-web`: the client config (`apiKey`, `authDomain`, `appId`, ...) the frontend passes to `initializeApp()`.
+- The `identitytoolkit.googleapis.com` API.
+
+The env roots use a `google-beta` provider with `user_project_override = true` and the env's own project as `billing_project`: Firebase and Identity Toolkit APIs reject user (ADC) credentials without a quota project.
+
+### Cost
+
+- Creating `google_identity_platform_config` upgrades the project to **Firebase Authentication with Identity Platform**. This cannot be undone. Email, phone, and Google/Apple sign-in are free up to 50,000 monthly active users, then $0.0055/MAU. Inactive users cost nothing.
+- **Phone (SMS)** is billed per SMS sent (US $0.01; other countries more, see the [pricing page](https://cloud.google.com/identity-platform/pricing)). Nothing is charged while no SMS is sent, but a public phone sign-in page can be abused to send SMS (SMS pumping). That is why phone auth is opt-in and SMS is limited to `US`. Test phone numbers never send an SMS and are free.
+- The Firebase web app and its browser API key are free.
+
+### Getting the client config
+
+```bash
+terraform -chdir=infra/envs/dev output -json firebase_web_config
+```
+
+This is public configuration, not a secret. Web API keys only identify the project; access is controlled by Firebase Auth and authorized domains.
+
+### Getting an ID token in dev
+
+With email sign-in on, create a user and get its ID token through the Identity Toolkit REST API (the same calls the client SDK makes):
+
+```bash
+API_KEY="$(terraform -chdir=infra/envs/dev output -json firebase_web_config | jq -r .apiKey)"
+curl -s -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=$API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"you+test@example.com","password":"<a password>","returnSecureToken":true}' | jq -r .idToken
+```
+
+Sign in again with `accounts:signInWithPassword` and the same body. Delete test users in the Firebase console (Authentication > Users). For local work use the emulator instead (see the root README).
+
+### Phone test numbers
+
+Put fictional numbers in the env's gitignored `terraform.tfvars`, e.g. `test_phone_numbers = { "+16505550101" = "123456" }`. They sign in with the fixed code and never send an SMS.
+
+### Manual console steps
+
+Terraform cannot do these without OAuth client secrets or an Apple developer account:
+
+1. **Google sign-in**: Firebase console > Authentication > Sign-in method > Add provider > Google > Enable, pick a support email, Save. Firebase creates the OAuth client itself. (Terraform's `google_identity_platform_default_supported_idp_config` needs an existing client ID and secret, and OAuth brands can't be created by API for projects without an organization.) Then set up the OAuth consent screen (APIs & Services > OAuth consent screen): app name Condor, authorized domain `condorcaddies.com`.
+2. **Apple sign-in**: needs an Apple Developer Program account. Create a Services ID with Sign in with Apple, return URL `https://<project>.firebaseapp.com/__/auth/handler`, and a Sign in with Apple key. Then Firebase console > Sign-in method > Apple > Enable, and enter Services ID, Team ID, Key ID, and private key.
+3. **Phone sign-in**: set `enable_phone_auth = true` in the env's `terraform.tfvars` and apply (billed per SMS, see Cost). For production, also turn on App Check / reCAPTCHA Enterprise for phone auth to limit abuse.
+
+If Google or Apple are later moved into Terraform, store their client secrets in Secret Manager, not in tfvars.
 
 ## Checks
 
