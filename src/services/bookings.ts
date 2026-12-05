@@ -49,7 +49,7 @@ export const createBookingInput = bookingInsertSchema
   .strict();
 export type CreateBookingInput = z.output<typeof createBookingInput>;
 
-/** Query of GET /golfers/me/bookings. */
+/** Query of GET /golfers/me/bookings and GET /caddies/me/bookings. */
 export const listBookingsQuery = pageQuery.extend({
   status: z.enum(bookings.status.enumValues).optional(),
 });
@@ -318,16 +318,30 @@ export async function getBookingFor(
   return view;
 }
 
+/** Bookings on one side (the golfer's or the caddie's), latest tee time first. */
+async function listBookingsOn(db: Db, side: SQL, q: ListBookingsQuery): Promise<Page<BookingView>> {
+  const rows = await selectViews(
+    db,
+    and(side, q.status ? eq(bookings.status, q.status) : undefined),
+    q,
+  );
+  return toPage(rows, q);
+}
+
 /** GET /golfers/me/bookings: the golfer's bookings, latest tee time first. */
-export async function listGolferBookings(
+export function listGolferBookings(
   db: Db,
   golferId: string,
   q: ListBookingsQuery,
 ): Promise<Page<BookingView>> {
-  const rows = await selectViews(
-    db,
-    and(eq(bookings.golferId, golferId), q.status ? eq(bookings.status, q.status) : undefined),
-    q,
-  );
-  return toPage(rows, q);
+  return listBookingsOn(db, eq(bookings.golferId, golferId), q);
+}
+
+/** GET /caddies/me/bookings (BE-18): the caddie's bookings at every club, same order and filter. */
+export function listCaddieBookings(
+  db: Db,
+  caddieId: string,
+  q: ListBookingsQuery,
+): Promise<Page<BookingView>> {
+  return listBookingsOn(db, eq(bookings.caddieId, caddieId), q);
 }
