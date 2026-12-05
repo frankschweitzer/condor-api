@@ -170,6 +170,17 @@ Routes in `src/routes/clubs.ts`, all behind a Firebase ID token:
 
 Booking-rule bounds live in `clubRuleBounds` (`src/db/zod.ts`) and also apply to club onboarding: response window 5–2880 min, default round 60–480 min, max loops per caddie per day 1–4 or `null`.
 
+### Golfer club memberships
+
+A golfer can belong to several clubs, as `member` or `guest`. Clubs approve memberships: a new one is `pending`, the club sets it `active` or `revoked`. Only **active** members may search caddies or book at a club. Routes in `src/routes/memberships.ts`, all behind a Firebase ID token:
+
+- `POST /clubs/:id/memberships` (golfer only): ask to join. Optional body `role` (`member` default, or `guest`) and `memberNumber`; anything else (e.g. `status`) is a 400. Returns **201** with the `pending` membership. 404 `club_not_found`; 409 `membership_exists` if the golfer already has one there, in any status (`details.membershipId`, `details.status`).
+- `GET /golfers/me/memberships?status=&limit=&offset=` (golfer only): the caller's memberships, newest first, each with `club: { id, name, logoUrl }`.
+- `GET /clubs/me/memberships?status=&limit=&offset=` (club login only): the club's memberships, newest first, each with `golfer: { id, name, handicap, photoUrl }`.
+- `PATCH /clubs/me/memberships/:id` (club login only): any of `status` (`active` approves, `revoked` revokes), `role`, `memberNumber` (`null` clears it); at least one. Allowed status changes: pending → active, pending → revoked (decline), active → revoked, revoked → active (reinstate; the golfer can't re-apply). Setting the current status is a no-op; any other change is 409 `invalid_membership_transition`. A membership of another club is 404 `membership_not_found`, so only the owning club can approve or revoke.
+
+Search and booking code checks membership with `isActiveMember(db, golferId, clubId)` or `assertActiveMember(...)` (403 `membership_required`, `details: { clubId, status }`) from `src/services/memberships.ts`.
+
 ### Local: Firebase Auth emulator
 
 The emulator runs Firebase Auth on your machine with fake users. Nothing touches GCP and no SMS is sent (phone codes are printed in the emulator UI and log). A project ID starting with `demo-` tells Firebase tools there is no real project behind it.

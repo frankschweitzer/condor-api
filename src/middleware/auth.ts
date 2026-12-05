@@ -81,8 +81,14 @@ export function authenticate({ verifier, db }: AuthDeps): RequestHandler {
   };
 }
 
+/**
+ * Anything carrying `auth`: any Request, whatever its params/body/query types
+ * (e.g. a query typed by validate()).
+ */
+type WithAuth = Pick<Request, 'auth'>;
+
 /** req.auth, or a 401 if authenticate() didn't run for this route. */
-export function authOf(req: Request): AuthContext {
+export function authOf(req: WithAuth): AuthContext {
   if (!req.auth) throw new UnauthorizedError();
   return req.auth;
 }
@@ -118,10 +124,10 @@ export const requireOperator = requireRole('operator');
  *
  *   const golfer = profileOf(req, 'golfer');
  */
-export function profileOf(req: Request, role: 'golfer'): Golfer;
-export function profileOf(req: Request, role: 'caddie'): Caddie;
-export function profileOf(req: Request, role: 'club'): Club;
-export function profileOf(req: Request, role: 'golfer' | 'caddie' | 'club') {
+export function profileOf(req: WithAuth, role: 'golfer'): Golfer;
+export function profileOf(req: WithAuth, role: 'caddie'): Caddie;
+export function profileOf(req: WithAuth, role: 'club'): Club;
+export function profileOf(req: WithAuth, role: 'golfer' | 'caddie' | 'club') {
   const profile = authOf(req)[role];
   if (!profile)
     throw new ForbiddenError(`Requires ${roleNames[role]}`, { details: { requiredRoles: [role] } });
