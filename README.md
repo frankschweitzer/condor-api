@@ -160,6 +160,16 @@ npm run grant-operator -- alice@condor.example          # --revoke to remove
 
 The claim reaches the API on their next ID token (sign in again or force a refresh). Both scripts print their target first and refuse to touch a real Firebase project (no `FIREBASE_AUTH_EMULATOR_HOST`) without `--yes`. Against a real project they need ADC with `roles/firebaseauth.admin` (see [Local against the real dev project](#local-against-the-real-dev-project)) and write to `DATABASE_URL`.
 
+### Club profile and booking rules
+
+Routes in `src/routes/clubs.ts`, all behind a Firebase ID token:
+
+- `GET /clubs/me` (club login only): the caller's club row.
+- `PATCH /clubs/me` (club login only): change any subset of `name`, `address`, `zipcode`, `timezone`, `logoUrl`, `caddieResponseWindowMinutes`, `defaultRoundMinutes`, `maxLoopsPerCaddiePerDay`; returns the updated club. `logoUrl` and `maxLoopsPerCaddiePerDay` take `null` (no logo / no daily limit). Unknown keys (e.g. `userId`) and an empty body are a 400.
+- `GET /clubs/:id` (any signed-in user): public info only (`id`, `name`, `address`, `zipcode`, `timezone`, `logoUrl`, `caddieResponseWindowMinutes`, `defaultRoundMinutes`); 404 `club_not_found`.
+
+Booking-rule bounds live in `clubRuleBounds` (`src/db/zod.ts`) and also apply to club onboarding: response window 5–2880 min, default round 60–480 min, max loops per caddie per day 1–4 or `null`.
+
 ### Local: Firebase Auth emulator
 
 The emulator runs Firebase Auth on your machine with fake users. Nothing touches GCP and no SMS is sent (phone codes are printed in the emulator UI and log). A project ID starting with `demo-` tells Firebase tools there is no real project behind it.

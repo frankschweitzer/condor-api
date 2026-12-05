@@ -2,6 +2,7 @@ import express from 'express';
 import { createLogger, httpLogger, type Logger } from './logger.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import { caddiesRouter } from './routes/caddies.js';
+import { clubsRouter } from './routes/clubs.js';
 import { healthRouter } from './routes/health.js';
 import { internalRouter, type InternalDeps } from './routes/internal.js';
 
@@ -25,6 +26,7 @@ export function createApp({ logger, api }: AppOptions = {}) {
   app.use(healthRouter);
   if (api) app.use('/internal', internalRouter(api));
   if (api) app.use('/caddies', caddiesRouter(api));
+  if (api) app.use('/clubs', clubsRouter(api));
 
   app.use(notFound);
   app.use(errorHandler);
