@@ -5,17 +5,17 @@ Backend API for Condor — caddie matching for private clubs. TypeScript + Expre
 ## Requirements
 
 - Node 22 (see `.nvmrc`)
-- Docker (local Postgres via Docker Compose, and container builds)
+- Docker (local Postgres and the Firebase Auth emulator via Docker Compose, and container builds)
 
 ## Getting started
 
 ```bash
 npm install
 cp .env.example .env   # optional; every var has a default outside production
-npm run db:up          # start local Postgres (docker compose up -d --wait)
+npm run db:up          # start local Postgres + Auth emulator (docker compose up -d --wait)
 npm run db:migrate     # apply migrations
 npm run dev            # http://localhost:8080/healthz
-npm test               # needs Postgres running (db:up)
+npm test               # needs Postgres running (db:up); emulator tests run when FIREBASE_AUTH_EMULATOR_HOST is set
 ```
 
 ## Database
@@ -23,9 +23,9 @@ npm test               # needs Postgres running (db:up)
 PostgreSQL via [Drizzle ORM](https://orm.drizzle.team). Locally it runs in Docker Compose (`docker-compose.yml`, Postgres 17 to match Cloud SQL) on `localhost:5432`, user/password/db `condor`. Set `POSTGRES_PORT` if 5432 is taken, and point `DATABASE_URL` at it.
 
 ```bash
-npm run db:up          # start Postgres and wait until healthy
+npm run db:up          # start Postgres (and the Auth emulator) and wait until healthy
 npm run db:migrate     # apply pending migrations to $DATABASE_URL
-npm run db:down        # stop (data kept); `docker compose down -v` wipes it
+npm run db:down        # stop (data kept); `docker compose down -v` wipes it (and the emulator's accounts)
 ```
 
 ### Migrations
@@ -75,8 +75,8 @@ A user can hold several profiles (e.g. golfer and caddie). Memberships and affil
 | `npm run build`          | Compile `src/` to `dist/`                   |
 | `npm start`              | Run the compiled server                     |
 | `npm run format`         | Format everything with Prettier             |
-| `npm run db:up`          | Start local Postgres (Docker Compose)       |
-| `npm run db:down`        | Stop local Postgres                         |
+| `npm run db:up`          | Start Postgres + Auth emulator (Compose)    |
+| `npm run db:down`        | Stop Postgres + Auth emulator               |
 | `npm run db:migrate`     | Apply migrations to `DATABASE_URL`          |
 | `npm run db:generate`    | Generate a migration from the schema        |
 | `npm run db:custom`      | Create an empty hand-written migration      |
@@ -164,11 +164,20 @@ The claim reaches the API on their next ID token (sign in again or force a refre
 
 The emulator runs Firebase Auth on your machine with fake users. Nothing touches GCP and no SMS is sent (phone codes are printed in the emulator UI and log). A project ID starting with `demo-` tells Firebase tools there is no real project behind it.
 
+It runs in Docker Compose next to Postgres (service `firebase`), so you don't need Java or firebase-tools installed:
+
+```bash
+docker compose up -d --wait       # or npm run db:up; just the emulator: docker compose up -d --wait firebase
+docker compose logs -f firebase   # emulator log (phone verification codes show up here)
+```
+
+Auth runs at `127.0.0.1:9099`, the emulator UI at <http://127.0.0.1:4000>. The image (`docker/firebase-emulator/`) is Node 22 with a pinned `firebase-tools`; bump `FIREBASE_TOOLS_VERSION` in its Dockerfile to upgrade, then `docker compose build firebase`. It reads the repo's `firebase.json` (ports, single-project mode) and binds `0.0.0.0` only inside the container; Compose publishes the ports on `127.0.0.1`. Accounts are exported to the `firebase-data` volume on stop and imported on start, so they survive `docker compose down`/`restart`; `docker compose down -v` (or "Clear all data" in the UI) wipes them.
+
+Alternative without Docker (needs Java 11+, `brew install openjdk`; ports from `firebase.json`; data is wiped on stop unless you add `--import ./.emulator-data --export-on-exit`). Stop the Compose emulator first, since both use the same ports:
+
 ```bash
 npx firebase-tools@latest emulators:start --only auth --project demo-condor
 ```
-
-Needs Java 11+ (`brew install openjdk`). Auth runs at `127.0.0.1:9099`, the emulator UI at <http://127.0.0.1:4000> (ports are in `firebase.json`). Data is wiped on stop; add `--import ./.emulator-data --export-on-exit` to keep it.
 
 Point the API at it (`firebase-admin` picks this up automatically):
 

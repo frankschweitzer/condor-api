@@ -1,7 +1,10 @@
-# Local Postgres for development and tests. Matches the Cloud SQL major version.
-#   docker compose up -d      # start
-#   docker compose down       # stop (data kept in the named volume)
-#   docker compose down -v    # stop and wipe data
+# Local services for development and tests:
+#   postgres  Postgres 17, matching the Cloud SQL major version (localhost:5432)
+#   firebase  Firebase Auth emulator, project demo-condor (127.0.0.1:9099, UI http://127.0.0.1:4000)
+#
+#   docker compose up -d --wait   # start both and wait until healthy (npm run db:up)
+#   docker compose down           # stop (Postgres data and emulator accounts kept in named volumes)
+#   docker compose down -v        # stop and wipe both
 services:
   postgres:
     image: postgres:17-alpine
@@ -19,5 +22,23 @@ services:
       timeout: 3s
       retries: 15
 
+  firebase:
+    # firebase-tools version is pinned in the Dockerfile.
+    build: docker/firebase-emulator
+    image: condor-firebase-emulator:local
+    environment:
+      FIREBASE_PROJECT_ID: demo-condor
+    # Ports must match firebase.json: the UI sends the browser to the Auth port it reads there.
+    # Published on 127.0.0.1 only.
+    ports:
+      - '127.0.0.1:9099:9099'
+      - '127.0.0.1:4000:4000'
+    volumes:
+      - ./firebase.json:/config/firebase.json:ro
+      - firebase-data:/data
+    # Time to export accounts to /data on stop.
+    stop_grace_period: 30s
+
 volumes:
   pgdata:
+  firebase-data:

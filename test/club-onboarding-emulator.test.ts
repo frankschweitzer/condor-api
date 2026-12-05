@@ -10,7 +10,7 @@ import { createTestDatabase, type TestDatabase } from './helpers/db.js';
 
 // The whole onboarding flow against the Firebase Auth emulator (no real
 // Firebase). Skipped unless FIREBASE_AUTH_EMULATOR_HOST is set:
-//   npx firebase-tools@latest emulators:start --only auth --project demo-condor
+//   docker compose up -d --wait firebase   # or npx firebase-tools@latest emulators:start --only auth --project demo-condor
 //   FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 npx vitest run test/club-onboarding-emulator.test.ts
 const emulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 const projectId = process.env.FIREBASE_PROJECT_ID ?? 'demo-condor';
