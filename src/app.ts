@@ -5,6 +5,7 @@ import { caddiesRouter } from './routes/caddies.js';
 import { clubsRouter } from './routes/clubs.js';
 import { healthRouter } from './routes/health.js';
 import { internalRouter, type InternalDeps } from './routes/internal.js';
+import { meRouter } from './routes/me.js';
 
 export interface AppOptions {
   /** Defaults to an info logger on stdout (silent under Vitest). */
@@ -27,6 +28,7 @@ export function createApp({ logger, api }: AppOptions = {}) {
   if (api) app.use('/internal', internalRouter(api));
   if (api) app.use('/caddies', caddiesRouter(api));
   if (api) app.use('/clubs', clubsRouter(api));
+  if (api) app.use(meRouter(api));
 
   app.use(notFound);
   app.use(errorHandler);
