@@ -40,11 +40,13 @@ gcloud auth application-default login
 
 The bootstrap has been applied. Its state is in the bucket, like every other root module's.
 
-| Thing        | Value                      |
-| ------------ | -------------------------- |
-| Dev project  | `condor-dev-0fa3`          |
-| Prod project | `condor-prod-0fa3`         |
-| State bucket | `condor-prod-0fa3-tfstate` |
+| Thing                | Value                                                               |
+| -------------------- | ------------------------------------------------------------------- |
+| Dev project          | `condor-dev-0fa3`                                                   |
+| Prod project         | `condor-prod-0fa3`                                                  |
+| State bucket         | `condor-prod-0fa3-tfstate`                                          |
+| Dev Firebase web app | `1:329398967978:web:bfd475a1afc98ff81d3ad3` (`condor-web`, applied) |
+| Prod Firebase        | configured, not applied                                             |
 
 ## Bootstrap
 
