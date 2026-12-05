@@ -49,7 +49,7 @@ describe.skipIf(!emulatorHost)('caddie search against the Firebase Auth emulator
     await testDb?.destroy();
   });
 
-  it('pending member → 403; active member sees the rostered, available caddie', async () => {
+  it('pending member → 403; active member sees the caddie, then books them', async () => {
     const as = (token: string) => (r: request.Test) => r.auth(token, { type: 'bearer' });
 
     const asClub = as(await signUp(`club-${randomUUID()}@example.com`));
@@ -103,6 +103,21 @@ describe.skipIf(!emulatorHost)('caddie search against the Firebase Auth emulator
     expect(found.body.items).toEqual([
       expect.objectContaining({ name: 'Emu', yearsExperience: 3, suggestedRateCents: 9_000 }),
     ]);
+
+    // BE-17: request the caddie found by the search; all three sides can read it.
+    const requested = await asGolfer(request(app).post('/bookings')).send({
+      clubId: club!.id,
+      caddieId: found.body.items[0].id,
+      teeTime: '2027-03-13T08:00:00-05:00',
+    });
+    expect(requested.status).toBe(201);
+    expect(requested.body).toMatchObject({ status: 'requested', suggestedRateCents: 9_000 });
+    for (const asSide of [asGolfer, asCaddie, asClub]) {
+      const read = await asSide(request(app).get(`/bookings/${requested.body.id}`));
+      expect(read.status).toBe(200);
+    }
+    // The caddie is now held: the search no longer lists them.
+    expect((await search()).body.items).toEqual([]);
 
     // The club login and the caddie can't search: golfers only.
     const clubTries = await asClub(
