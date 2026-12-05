@@ -199,6 +199,12 @@ A golfer requests a caddie for a tee time; the booking starts `requested` and is
 - **Retries:** repeating the same request (same golfer, caddie, club and `teeTime`) while the first booking is still `requested`/`confirmed`/`checked_in` returns that booking with **200** instead of creating a second one or a 409. No idempotency key is needed.
 - `GET /bookings/:id`: the booking with `club: { id, name, timezone, logoUrl }`, `caddie` and `golfer` (`{ id, name, photoUrl }`), for the booking's golfer, caddie or club only; anyone else gets 404 `booking_not_found`.
 - `GET /golfers/me/bookings?status=&limit=&offset=` (golfer only): the caller's bookings, latest tee time first, in the same shape.
+- `GET /caddies/me/bookings?status=&limit=&offset=` (caddie only): the same, for the bookings the caller is caddie on.
+- **Transitions** (`bookingTransitions` in `src/services/booking-transitions.ts`), each returning **200** with the booking:
+  - `POST /bookings/:id/accept` (the booking's caddie): `requested` → `confirmed`. Refused with 409 `booking_expired` once past `expiresAt`, even before the timeout job has declined it.
+  - `POST /bookings/:id/decline` (the booking's caddie): `requested` → `declined`, also after `expiresAt` (same end state as the timeout).
+  - `POST /bookings/:id/cancel` (the booking's golfer): `requested` → `cancelled`, or `confirmed` → `cancelled` before the tee time (409 `tee_time_passed` after).
+  - Refusals, in order: 403 without the acting profile; 404 `booking_not_found` if the caller isn't on the booking; 403 `booking_action_forbidden` if they are, but not as the acting side; 409 `invalid_transition` (`details: { action, status }`) from any other status. Repeating an action that already took effect returns 200 unchanged. Each change is one conditional `UPDATE … WHERE status IN (…)`, so of two racing actions only one applies and the other gets 409 `invalid_transition` with the status it found. `declined` and `cancelled` free the caddie for search and new requests.
 
 ### Local: Firebase Auth emulator
 

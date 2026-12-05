@@ -33,11 +33,11 @@ export function createApp({ logger, api }: AppOptions = {}) {
   if (api) app.use('/internal', internalRouter(api));
   if (api) app.use(affiliationsRouter(api)); // before /caddies and /clubs: they authenticate router-wide
   if (api) app.use(availabilityRouter(api)); // before /caddies, same reason
+  if (api) app.use(bookingsRouter(api)); // before /caddies, same reason (GET /caddies/me/bookings)
   if (api) app.use('/caddies', caddiesRouter(api));
   if (api) app.use(membershipsRouter(api)); // before /clubs: that router authenticates every path
   if (api) app.use(searchRouter(api)); // before /clubs, same reason
   if (api) app.use('/clubs', clubsRouter(api));
-  if (api) app.use(bookingsRouter(api));
   if (api) app.use(meRouter(api));
 
   app.use(notFound);
