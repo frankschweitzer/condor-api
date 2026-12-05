@@ -5,6 +5,7 @@ import { affiliationsRouter } from './routes/affiliations.js';
 import { availabilityRouter } from './routes/availability.js';
 import { bookingsRouter } from './routes/bookings.js';
 import { caddiesRouter } from './routes/caddies.js';
+import { clubBookingsRouter } from './routes/club-bookings.js';
 import { clubsRouter } from './routes/clubs.js';
 import { healthRouter } from './routes/health.js';
 import { internalRouter, type InternalDeps } from './routes/internal.js';
@@ -37,6 +38,7 @@ export function createApp({ logger, api }: AppOptions = {}) {
   if (api) app.use('/caddies', caddiesRouter(api));
   if (api) app.use(membershipsRouter(api)); // before /clubs: that router authenticates every path
   if (api) app.use(searchRouter(api)); // before /clubs, same reason
+  if (api) app.use(clubBookingsRouter(api)); // before /clubs, same reason
   if (api) app.use('/clubs', clubsRouter(api));
   if (api) app.use(meRouter(api));
 

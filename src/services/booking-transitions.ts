@@ -56,6 +56,20 @@ export const bookingTransitions = {
 export const bookingActions = Object.keys(bookingTransitions) as BookingAction[];
 
 /**
+ * The club's reassign (BE-20, POST /bookings/{id}/reassign): move the booking
+ * to another caddie, who must accept it (so it goes back to `requested`).
+ * Kept beside the table rather than in it because it takes a body (the new
+ * caddie) and also rewrites caddie_id / ends_at / rate / expires_at, so
+ * transitionBooking() doesn't run it; reassignBooking() in club-bookings.ts
+ * applies these same from / to rules. Refused at or after the tee time.
+ */
+export const reassignTransition = {
+  actor: 'club',
+  from: ['requested', 'confirmed'],
+  to: 'requested',
+} as const satisfies { actor: 'club'; from: readonly BookingStatus[]; to: BookingStatus };
+
+/**
  * Extra time-based condition on top of `from`, as SQL so it is checked in the
  * same UPDATE as the status (a request can't expire between check and write).
  * Undefined: no extra condition.

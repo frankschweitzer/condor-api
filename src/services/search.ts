@@ -103,6 +103,8 @@ type ClubRules = Pick<
 interface Slot {
   club: ClubRules;
   teeTime: Date;
+  /** Ignore this booking (BE-20: the one being reassigned) in rules 3 and 4. */
+  excludeBookingId?: string;
 }
 
 /**
@@ -110,13 +112,14 @@ interface Slot {
  * The same test as bookings_no_caddie_overlap, so an insert with
  * ends_at = holdEndsAt() fails exactly when this finds a row.
  */
-function overlappingBookings(db: Db, { club, teeTime }: Slot) {
+function overlappingBookings(db: Db, { club, teeTime, excludeBookingId }: Slot) {
   return db
     .select({ one: sql`1` })
     .from(bookings)
     .where(
       and(
         eq(bookings.caddieId, caddies.id),
+        excludeBookingId ? ne(bookings.id, excludeBookingId) : undefined,
         inArray(bookings.status, [...caddieHoldingStatuses]),
         lt(bookings.teeTime, holdEndsAt(teeTime, club.defaultRoundMinutes)),
         gt(bookings.endsAt, teeTime),
@@ -125,7 +128,7 @@ function overlappingBookings(db: Db, { club, teeTime }: Slot) {
 }
 
 /** Rule 4: loops at this club on T's local day (uses bookings_caddie_tee_time_idx). */
-function loopsThatDay(db: Db, { club, teeTime }: Slot) {
+function loopsThatDay(db: Db, { club, teeTime, excludeBookingId }: Slot) {
   const day = localDayBounds(teeTime, club.timezone);
   return sql<number>`(${db
     .select({ n: sql`count(*)::int` })
@@ -133,6 +136,7 @@ function loopsThatDay(db: Db, { club, teeTime }: Slot) {
     .where(
       and(
         eq(bookings.caddieId, caddies.id),
+        excludeBookingId ? ne(bookings.id, excludeBookingId) : undefined,
         eq(bookings.clubId, club.id),
         inArray(bookings.status, [...loopCapStatuses]),
         gte(bookings.teeTime, day.start),
@@ -335,16 +339,19 @@ export type AvailabilityCheck =
  * Why (or whether) one caddie can be booked at a club for a tee time: the
  * same 4 rules as the search, reporting the first that fails (in rule order).
  * BE-17 calls this before inserting; the exclusion constraint still guards
- * the race between this check and the insert.
+ * the race between this check and the insert. BE-20's reassign passes
+ * `excludeBookingId` so the booking being moved never counts against the
+ * new caddie (overlap or daily cap).
  */
 export async function checkCaddieAvailability(
   db: Db,
   caddieId: string,
   clubId: string,
   teeTime: Date,
+  { excludeBookingId }: { excludeBookingId?: string } = {},
 ): Promise<AvailabilityCheck> {
   const club = await loadClub(db, clubId);
-  const slot = { club, teeTime };
+  const slot: Slot = { club, teeTime, excludeBookingId };
   const [row] = await db
     .select({
       affiliation: caddieAffiliations.status,
