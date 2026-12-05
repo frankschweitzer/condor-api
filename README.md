@@ -191,6 +191,15 @@ A caddie applies to a club; the club approves or removes them and may set a club
 - `GET /clubs/me/affiliations?status=&limit=&offset=` (club login only): applications and roster, oldest first, each with `caddie: { id, name, photoUrl, bio, yearsExperience, ratingAvg, ratingCount, status }`.
 - `PATCH /clubs/me/affiliations/:id` (club login only): any of `status` (`approved` or `removed`) and `level` (`null` clears it); at least one. Allowed status changes: pending → approved, pending → removed (reject), approved → removed. Setting the current status is a no-op. Approving a removed caddie is 409 `affiliation_removed`: they must apply again. An affiliation of another club is 404 `affiliation_not_found`.
 
+### Booking requests
+
+A golfer requests a caddie for a tee time; the booking starts `requested` and is confirmed only when the caddie accepts (BE-18). Routes in `src/routes/bookings.ts`, all behind a Firebase ID token:
+
+- `POST /bookings` (golfer only): body `clubId`, `caddieId`, `teeTime` (ISO 8601 with an offset), optional `players` (1–4, default 1) and `notes` (≤ 1000 chars). The golfer is always the caller; `golferId` and server-owned fields are a 400. Returns **201** with the booking: `ends_at` = tee time + the club's `default_round_minutes` + `TRAVEL_BUFFER_MINUTES` (90), `suggestedRateCents` = the caddie's current rate at the club (snapshot, may be `null`), `expiresAt` = now + the club's `caddieResponseWindowMinutes`. Refusals, in order: 404 `club_not_found`; 403 `membership_required` (active members only); 422 `tee_time_in_past`; 422 `cannot_book_self`; then the same rules as the caddie search (`checkCaddieAvailability` in `src/services/search.ts`), each with `details.reason`: 422 `caddie_not_on_roster`, 409 `caddie_inactive`, 409 `caddie_not_available` (availability doesn't cover the round), 409 `caddie_unavailable` (overlapping booking, travel buffer included), 409 `caddie_daily_loop_cap`. A concurrent request that slips past the check hits `bookings_no_caddie_overlap` and is also 409 `caddie_unavailable`.
+- **Retries:** repeating the same request (same golfer, caddie, club and `teeTime`) while the first booking is still `requested`/`confirmed`/`checked_in` returns that booking with **200** instead of creating a second one or a 409. No idempotency key is needed.
+- `GET /bookings/:id`: the booking with `club: { id, name, timezone, logoUrl }`, `caddie` and `golfer` (`{ id, name, photoUrl }`), for the booking's golfer, caddie or club only; anyone else gets 404 `booking_not_found`.
+- `GET /golfers/me/bookings?status=&limit=&offset=` (golfer only): the caller's bookings, latest tee time first, in the same shape.
+
 ### Local: Firebase Auth emulator
 
 The emulator runs Firebase Auth on your machine with fake users. Nothing touches GCP and no SMS is sent (phone codes are printed in the emulator UI and log). A project ID starting with `demo-` tells Firebase tools there is no real project behind it.
