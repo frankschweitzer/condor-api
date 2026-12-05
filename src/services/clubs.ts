@@ -5,8 +5,8 @@ import type { AuthAdmin } from '../auth/admin.js';
 import type { Db } from '../db/client.js';
 import { isUniqueViolation } from '../db/errors.js';
 import { clubs, users } from '../db/schema/index.js';
-import { clubInsertSchema, serverOwned, type Club } from '../db/zod.js';
-import { ConflictError } from '../http/errors.js';
+import { clubInsertSchema, clubUpdateSchema, serverOwned, type Club } from '../db/zod.js';
+import { ConflictError, NotFoundError } from '../http/errors.js';
 import type { Logger } from '../logger.js';
 
 /**
@@ -132,4 +132,77 @@ export async function createClubWithLogin(
     login: { userId: created.user.id, firebaseUid: uid, email },
     passwordSetupLink,
   };
+}
+
+// ---- Club profile + booking rules (GET/PATCH /clubs/me, GET /clubs/:id) ----
+
+/** Fields a club may change about itself. Anything else (id, userId, timestamps) is refused. */
+const clubProfileFields = {
+  name: true,
+  address: true,
+  zipcode: true,
+  timezone: true,
+  logoUrl: true,
+  caddieResponseWindowMinutes: true,
+  defaultRoundMinutes: true,
+  maxLoopsPerCaddiePerDay: true,
+} as const;
+
+/**
+ * Body of PATCH /clubs/me: any subset of the profile and booking rules, at
+ * least one. Unknown keys are a 400 so a typo (or an attempt to move the club
+ * to another login) is never silently ignored. `logoUrl` and
+ * `maxLoopsPerCaddiePerDay` accept null (no logo / no daily limit).
+ */
+export const updateClubInput = clubUpdateSchema
+  .pick(clubProfileFields)
+  .strict()
+  .refine((body) => Object.keys(body).length > 0, 'Provide at least one field to update');
+export type UpdateClubInput = z.input<typeof updateClubInput>;
+
+/** What any signed-in golfer or caddie may see about a club (no login, no internal limits). */
+export type PublicClub = Pick<
+  Club,
+  | 'id'
+  | 'name'
+  | 'address'
+  | 'zipcode'
+  | 'timezone'
+  | 'logoUrl'
+  | 'caddieResponseWindowMinutes'
+  | 'defaultRoundMinutes'
+>;
+
+const publicColumns = {
+  id: clubs.id,
+  name: clubs.name,
+  address: clubs.address,
+  zipcode: clubs.zipcode,
+  timezone: clubs.timezone,
+  logoUrl: clubs.logoUrl,
+  caddieResponseWindowMinutes: clubs.caddieResponseWindowMinutes,
+  defaultRoundMinutes: clubs.defaultRoundMinutes,
+};
+
+export async function getClub(db: Db, clubId: string): Promise<Club> {
+  const club = await db.query.clubs.findFirst({ where: eq(clubs.id, clubId) });
+  if (!club) throw new NotFoundError('Club not found', { code: 'club_not_found' });
+  return club;
+}
+
+export async function getPublicClub(db: Db, clubId: string): Promise<PublicClub> {
+  const [club] = await db.select(publicColumns).from(clubs).where(eq(clubs.id, clubId));
+  if (!club) throw new NotFoundError('Club not found', { code: 'club_not_found' });
+  return club;
+}
+
+/** Apply a validated PATCH /clubs/me body to the club and return the updated row. */
+export async function updateClub(
+  db: Db,
+  clubId: string,
+  changes: z.output<typeof updateClubInput>,
+): Promise<Club> {
+  const [club] = await db.update(clubs).set(changes).where(eq(clubs.id, clubId)).returning();
+  if (!club) throw new NotFoundError('Club not found', { code: 'club_not_found' });
+  return club;
 }

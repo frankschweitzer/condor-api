@@ -1,0 +1,41 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import type { TokenVerifier } from '../auth/verifier.js';
+import type { Db } from '../db/client.js';
+import { authenticate, profileOf, requireClub } from '../middleware/auth.js';
+import { validate } from '../middleware/validate.js';
+import { getClub, getPublicClub, updateClub, updateClubInput } from '../services/clubs.js';
+
+export interface ClubsDeps {
+  db: Db;
+  verifier: TokenVerifier;
+}
+
+/**
+ * Club endpoints, mounted at /clubs. Every route needs a Firebase ID token.
+ * `/clubs/me…` is for the club's own login; `/clubs/:id` is for any signed-in
+ * golfer or caddie.
+ */
+export function clubsRouter({ db, verifier }: ClubsDeps) {
+  const router = Router();
+  router.use(authenticate({ verifier, db }));
+
+  /** The caller's club: profile and booking rules. */
+  router.get('/me', requireClub, async (req, res) => {
+    res.json(await getClub(db, profileOf(req, 'club').id));
+  });
+
+  /** Update the caller's club profile and/or booking rules (partial). */
+  router.patch('/me', requireClub, validate({ body: updateClubInput }), async (req, res) => {
+    const club = await updateClub(db, profileOf(req, 'club').id, req.body);
+    req.log.info({ clubId: club.id, fields: Object.keys(req.body) }, 'club profile updated');
+    res.json(club);
+  });
+
+  /** Public club info for golfers and caddies. */
+  router.get('/:id', validate({ params: z.object({ id: z.uuid() }) }), async (req, res) => {
+    res.json(await getPublicClub(db, req.params.id));
+  });
+
+  return router;
+}
