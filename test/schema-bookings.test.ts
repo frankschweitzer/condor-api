@@ -267,7 +267,9 @@ describe('no double-booking (bookings_no_caddie_overlap)', () => {
     app.use(errorHandler);
     const res = await request(app).post('/book');
     expect(res.status).toBe(409);
-    expect(res.body).toEqual({ error: 'caddie_unavailable' });
+    expect(res.body).toEqual({
+      error: { code: 'caddie_unavailable', message: 'Caddie is not available for that time' },
+    });
   });
 
   it('rejects the second of two concurrent transactions', async () => {
