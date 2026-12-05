@@ -6,6 +6,8 @@ import { availabilityRouter } from './routes/availability.js';
 import { bookingsRouter } from './routes/bookings.js';
 import { caddiesRouter } from './routes/caddies.js';
 import { clubBookingsRouter } from './routes/club-bookings.js';
+import { deviceTokensRouter } from './routes/device-tokens.js';
+import type { Notifier } from './notifications/notifier.js';
 import { clubsRouter } from './routes/clubs.js';
 import { healthRouter } from './routes/health.js';
 import { internalRouter, type InternalDeps } from './routes/internal.js';
@@ -20,7 +22,10 @@ export interface AppOptions {
    * Database and Firebase clients for the authenticated API. Without them only
    * /healthz is served (tests that need no database).
    */
-  api?: InternalDeps;
+  api?: InternalDeps & {
+    /** Booking push notifications (BE-23). Omitted: bookings notify no one. */
+    notifier?: Notifier;
+  };
 }
 
 export function createApp({ logger, api }: AppOptions = {}) {
@@ -40,6 +45,7 @@ export function createApp({ logger, api }: AppOptions = {}) {
   if (api) app.use(searchRouter(api)); // before /clubs, same reason
   if (api) app.use(clubBookingsRouter(api)); // before /clubs, same reason
   if (api) app.use('/clubs', clubsRouter(api));
+  if (api) app.use(deviceTokensRouter(api));
   if (api) app.use(meRouter(api));
 
   app.use(notFound);

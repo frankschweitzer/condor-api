@@ -4,6 +4,7 @@ import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireClub } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
+import type { Notifier } from '../notifications/notifier.js';
 import {
   afterBookingReassigned,
   clubBookingsQuery,
@@ -15,13 +16,15 @@ import {
 export interface ClubBookingsDeps {
   db: Db;
   verifier: TokenVerifier;
+  /** Booking pushes (BE-23); none when omitted. */
+  notifier?: Notifier;
 }
 
 /**
  * The club's tee sheet and reassign (BE-20), mounted at the root before
  * /clubs. Authentication is per path so other paths fall through untouched.
  */
-export function clubBookingsRouter({ db, verifier }: ClubBookingsDeps) {
+export function clubBookingsRouter({ db, verifier, notifier }: ClubBookingsDeps) {
   const router = Router();
   const auth = authenticate({ verifier, db });
 
@@ -47,7 +50,7 @@ export function clubBookingsRouter({ db, verifier }: ClubBookingsDeps) {
     validate({ params: z.object({ id: z.uuid() }), body: reassignInput }),
     async (req, res) => {
       const result = await reassignBooking(db, profileOf(req, 'club').id, req.params.id, req.body);
-      if (result.changed) await afterBookingReassigned(result, req.log);
+      if (result.changed) await afterBookingReassigned(result, req.log, notifier);
       res.json(result.booking);
     },
   );

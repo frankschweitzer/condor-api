@@ -1,5 +1,6 @@
 import { aliasedTable, and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { Logger } from '../logger.js';
+import { noopNotifier, type Notifier } from '../notifications/notifier.js';
 import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { isCaddieDoubleBooked } from '../db/errors.js';
@@ -265,13 +266,17 @@ export async function assertNotOwnCaddieProfile(db: Db, golferId: string, caddie
 }
 
 /**
- * Side effects after a new request is stored. Hook for later tickets; must not
- * throw into the request (the booking is already committed).
- *   BE-23: notify the caddie (push / SMS) of the new request.
+ * Side effects after a new request is stored. Must not throw into the request
+ * (the booking is already committed).
+ *   BE-23: push the new request to the caddie (best effort; see Notifier).
  *   BE-19: enqueue a Cloud Task at booking.expiresAt that declines the request
  *          if it is still `requested`.
  */
-export async function afterBookingRequested(booking: Booking, log: Logger): Promise<void> {
+export async function afterBookingRequested(
+  booking: Booking,
+  log: Logger,
+  notifier: Notifier = noopNotifier,
+): Promise<void> {
   log.info(
     {
       bookingId: booking.id,
@@ -282,6 +287,7 @@ export async function afterBookingRequested(booking: Booking, log: Logger): Prom
     },
     'booking requested',
   );
+  await notifier.bookingEvent('requested', booking.id, log);
 }
 
 // ---- Read ----
