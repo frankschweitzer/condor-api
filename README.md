@@ -67,20 +67,22 @@ A user can hold several profiles (e.g. golfer and caddie). Memberships and affil
 
 ## Scripts
 
-| Script                | What it does                                |
-| --------------------- | ------------------------------------------- |
-| `npm run dev`         | Run `src/server.ts` with reload (tsx watch) |
-| `npm test`            | Vitest + Supertest                          |
-| `npm run lint`        | ESLint, Prettier check, and `tsc --noEmit`  |
-| `npm run build`       | Compile `src/` to `dist/`                   |
-| `npm start`           | Run the compiled server                     |
-| `npm run format`      | Format everything with Prettier             |
-| `npm run db:up`       | Start local Postgres (Docker Compose)       |
-| `npm run db:down`     | Stop local Postgres                         |
-| `npm run db:migrate`  | Apply migrations to `DATABASE_URL`          |
-| `npm run db:generate` | Generate a migration from the schema        |
-| `npm run db:custom`   | Create an empty hand-written migration      |
-| `npm run db:studio`   | Open Drizzle Studio                         |
+| Script                   | What it does                                |
+| ------------------------ | ------------------------------------------- |
+| `npm run dev`            | Run `src/server.ts` with reload (tsx watch) |
+| `npm test`               | Vitest + Supertest                          |
+| `npm run lint`           | ESLint, Prettier check, and `tsc --noEmit`  |
+| `npm run build`          | Compile `src/` to `dist/`                   |
+| `npm start`              | Run the compiled server                     |
+| `npm run format`         | Format everything with Prettier             |
+| `npm run db:up`          | Start local Postgres (Docker Compose)       |
+| `npm run db:down`        | Stop local Postgres                         |
+| `npm run db:migrate`     | Apply migrations to `DATABASE_URL`          |
+| `npm run db:generate`    | Generate a migration from the schema        |
+| `npm run db:custom`      | Create an empty hand-written migration      |
+| `npm run db:studio`      | Open Drizzle Studio                         |
+| `npm run create-club`    | Onboard a club and its login (see below)    |
+| `npm run grant-operator` | Grant/revoke the operator custom claim      |
 
 ## CI
 
@@ -137,7 +139,26 @@ router.post('/internal/clubs', requireOperator, handler);
 - On success it sets `req.auth`: `uid`, `claims` (all token claims), `user` (the `users` row), `golfer` / `caddie` / `club` (profile rows or `null`) and `roles`.
 - **First request creates the `users` row** (from the token's uid, email and phone), so `req.auth.user` is never missing. A new account has no profiles and no roles until sign-up (BE-10) or club onboarding (BE-9) adds one.
 - Guards return **403** (`forbidden`, `details.requiredRoles`): `requireGolfer`, `requireCaddie`, `requireClub` (a profile row exists), `requireOperator` (custom claim `role: 'operator'`), or `requireRole('golfer', 'caddie')` for any of several. A guard without `authenticate()` in front fails closed with 401.
-- Tests pass a fake `TokenVerifier` instead of firebase-admin (`test/helpers/auth.ts`). `test/auth-emulator.test.ts` runs against the emulator only when `FIREBASE_AUTH_EMULATOR_HOST` is set.
+- Tests pass a fake `TokenVerifier` and a fake `AuthAdmin` (admin calls: create/delete users, custom claims) instead of firebase-admin (`test/helpers/auth.ts`), so no test creates real Firebase users. `test/auth-emulator.test.ts` and `test/club-onboarding-emulator.test.ts` run against the emulator only when `FIREBASE_AUTH_EMULATOR_HOST` is set.
+
+### Club onboarding (internal)
+
+Clubs can't sign themselves up. A Condor operator creates each club and its single login in one step: the Firebase Auth account, the `users` row and the `clubs` row. Two ways in, one service (`src/services/clubs.ts`):
+
+- `POST /internal/clubs` (operator only). Body: `email` (the club's login) plus the club fields `name`, `address`, `zipcode`, `timezone`, and optionally `logoUrl`, `caddieResponseWindowMinutes`, `defaultRoundMinutes`, `maxLoopsPerCaddiePerDay`. Returns **201** `{ club, login: { userId, firebaseUid, email }, passwordSetupLink }`.
+- `npm run create-club -- --email ops@club.com --name "Pine Valley" --address "1 Main St" --zipcode 08021 --timezone America/New_York` (also `--logo-url`, `--response-window-minutes`, `--default-round-minutes`, `--max-loops-per-caddie-per-day`). Prints the same JSON.
+
+The Firebase account has no password. Send the club the one-time `passwordSetupLink`; they set a password there and sign in with email + password. If the link is `null` (generation failed; the club was still created), send a reset from the Firebase console.
+
+**All or nothing, safe to re-run.** The rows are written in one transaction and the Firebase account is created inside it, last: if Firebase refuses, nothing is written; if the commit fails afterwards, the Firebase account is deleted again. Club logins get uids starting with `club_`, so if the process dies mid-way, re-running with the same email adopts the leftover account and finishes. Errors: 409 `club_exists` (that email already has a club; `details.clubId`), 409 `email_in_use` (the email belongs to another, non-club Firebase account; it is never taken over), 400 `validation_failed`.
+
+**Operators** are Firebase accounts with the custom claim `role: operator`, checked by `requireOperator`; a club login can never be one. The person signs in once (any method with an email), then:
+
+```bash
+npm run grant-operator -- alice@condor.example          # --revoke to remove
+```
+
+The claim reaches the API on their next ID token (sign in again or force a refresh). Both scripts print their target first and refuse to touch a real Firebase project (no `FIREBASE_AUTH_EMULATOR_HOST`) without `--yes`. Against a real project they need ADC with `roles/firebaseauth.admin` (see [Local against the real dev project](#local-against-the-real-dev-project)) and write to `DATABASE_URL`.
 
 ### Local: Firebase Auth emulator
 
@@ -187,9 +208,11 @@ src/
   app.ts          # Express app factory (used by server and tests)
   server.ts       # Entry point: env, listen, graceful shutdown
   config/         # Env parsing
-  routes/         # HTTP routers
+  auth/           # firebase-admin: token verifier + admin client (AuthAdmin)
+  routes/         # HTTP routers (/internal: operator-only)
   services/       # Business logic
-  middleware/     # Express middleware (errors, auth later)
+  scripts/        # Operator CLIs (create-club, grant-operator)
+  middleware/     # Express middleware (errors, validation, auth)
   db/
     client.ts     # createDb(): Drizzle + node-postgres pool
     migrate.ts    # runMigrations() + `npm run db:migrate` entry point

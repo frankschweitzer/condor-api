@@ -1,6 +1,5 @@
-import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import { UnauthorizedError } from '../http/errors.js';
+import { firebaseAuth, type FirebaseOptions } from './firebase.js';
 
 /**
  * The claims of a verified Firebase ID token that the API uses. Custom claims
@@ -26,11 +25,8 @@ export interface TokenVerifier {
   verifyIdToken(idToken: string): Promise<VerifiedToken>;
 }
 
-export interface FirebaseVerifierOptions {
-  projectId: string;
-  /** host:port of the Auth emulator; firebase-admin then accepts its unsigned tokens. */
-  emulatorHost?: string;
-}
+/** With `emulatorHost`, firebase-admin accepts the emulator's unsigned tokens. */
+export type FirebaseVerifierOptions = FirebaseOptions;
 
 // firebase-admin error codes that mean "the caller's token is bad", not "we broke".
 const INVALID_TOKEN_CODES = new Set([
@@ -59,19 +55,8 @@ export function toUnauthorized(err: unknown): UnauthorizedError | undefined {
  * the signature against Google's public certificates), and there are never key
  * files. Revocation is not checked (that needs an admin API call per request).
  */
-export function createFirebaseVerifier({
-  projectId,
-  emulatorHost,
-}: FirebaseVerifierOptions): TokenVerifier {
-  // firebase-admin only reads the emulator host from the environment.
-  if (emulatorHost) process.env.FIREBASE_AUTH_EMULATOR_HOST = emulatorHost;
-
-  // A named app per project, so this can be called more than once (tests).
-  const name = `condor-api:${projectId}`;
-  const app =
-    getApps().find((a) => a.name === name) ??
-    initializeApp({ projectId, credential: applicationDefault() }, name);
-  const auth = getAuth(app);
+export function createFirebaseVerifier(options: FirebaseVerifierOptions): TokenVerifier {
+  const auth = firebaseAuth(options);
 
   return {
     async verifyIdToken(idToken) {
