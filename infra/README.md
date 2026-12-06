@@ -18,7 +18,7 @@ infra/
 | Root module | State location                                    | Creates                                                                                                |
 | ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket |
-| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth on the dev project                                                      |
+| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`) on the dev project      |
 | `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                   |
 
 The state bucket lives in the prod project in `us-central1` (inside the Cloud Storage free tier) and has versioning on, uniform bucket-level access, public access prevention, and keeps the last 20 old versions of each state file.
@@ -149,6 +149,28 @@ Terraform cannot do these without OAuth client secrets or an Apple developer acc
 3. **Phone sign-in**: set `enable_phone_auth = true` in the env's `terraform.tfvars` and apply (billed per SMS, see Cost). For production, also turn on App Check / reCAPTCHA Enterprise for phone auth to limit abuse.
 
 If Google or Apple are later moved into Terraform, store their client secrets in Secret Manager, not in tfvars.
+
+## Service accounts and Secret Manager (dev, `envs/dev/iam.tf`)
+
+No service-account keys exist anywhere: Cloud Run runs as the runtime account, and GitHub Actions impersonates the deployer through Workload Identity Federation.
+
+| Account           | Email                                                     | Roles (and why)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloud Run runtime | `condor-api-run@condor-dev-0fa3.iam.gserviceaccount.com`  | `roles/cloudsql.client` (connect to Cloud SQL) · `roles/cloudtasks.enqueuer` (background jobs) · custom `condorFcmSender` = `cloudmessaging.messages.create` only (push, BE-23; narrower than `roles/firebasecloudmessaging.admin`) · custom `condorFirebaseAuthUserManager` = `firebaseauth.users.{create,get,update,delete,sendEmail}` (`/internal/clubs` club onboarding, BE-9; narrower than `roles/firebaseauth.admin`) · `roles/secretmanager.secretAccessor` **per secret**, only on secrets listed in `local.runtime_secret_ids` |
+| CI deployer       | `condor-deployer@condor-dev-0fa3.iam.gserviceaccount.com` | `roles/run.developer` (deploy revisions, no IAM changes) · `roles/artifactregistry.writer` (push images; INFRA-4 may narrow to its repo) · `roles/iam.serviceAccountUser` on the runtime account only                                                                                                                                                                                                                                                                                                                                    |
+
+Not granted: `roles/logging.logWriter` / `roles/cloudtrace.agent`. Cloud Run ships stdout logs without them and the app emits no traces. Add them if a client library starts writing logs or traces directly.
+
+**Secrets.** To let Cloud Run read a secret, add it to `local.runtime_secret_ids` in `iam.tf` (e.g. `db_password = google_secret_manager_secret.db_password.secret_id` from INFRA-2). Firebase needs no secret: `firebase-admin` uses the runtime account's credentials, and the web config is public.
+
+**GitHub Actions (WIF).** Pool `github`, provider `condor-api`. The provider accepts only tokens whose `repository` is `frankschweitzer/condor-api` **and** whose `repository_id` is `1458406037`; only workflows on `refs/heads/main` can impersonate the deployer. Use in a workflow (with `permissions: id-token: write`):
+
+```yaml
+- uses: google-github-actions/auth@v2
+  with:
+    workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }} # terraform output github_workload_identity_provider
+    service_account: ${{ vars.GCP_DEPLOYER_SA }} # terraform output deployer_service_account_email
+```
 
 ## Checks
 
