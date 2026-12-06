@@ -16,11 +16,11 @@ infra/
     cloud-sql-postgres/   # Cloud SQL Postgres instance, app db + user, password in Secret Manager
 ```
 
-| Root module | State location                                    | Creates                                                                                                                                                                                                                              |
-| ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket                                                                                                                               |
-| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`), Cloud SQL Postgres (`cloudsql.tf`), Artifact Registry (`artifact_registry.tf`), Cloud Run service + migration job (`cloudrun.tf`) on the dev project |
-| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                                                                                                                                                 |
+| Root module | State location                                    | Creates                                                                                                                                                                                                                                                                                   |
+| ----------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket                                                                                                                                                                                    |
+| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`), Cloud SQL Postgres (`cloudsql.tf`), Artifact Registry (`artifact_registry.tf`), Cloud Run service + migration job (`cloudrun.tf`), Cloud Tasks queue + Cloud Scheduler job (`jobs.tf`) on the dev project |
+| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                                                                                                                                                                                                      |
 
 The state bucket lives in the prod project in `us-central1` (inside the Cloud Storage free tier) and has versioning on, uniform bucket-level access, public access prevention, and keeps the last 20 old versions of each state file.
 
@@ -55,6 +55,9 @@ The bootstrap has been applied. Its state is in the bucket, like every other roo
 | Dev image repository    | `us-central1-docker.pkg.dev/condor-dev-0fa3/condor/condor-api` (applied)                             |
 | Dev Cloud Run service   | `condor-api`, https://condor-api-hpgw2rr6aq-uc.a.run.app (applied 2026-12-06, public)                |
 | Dev migration job       | `condor-api-migrate` (applied; first run 2026-12-06 succeeded)                                       |
+| Dev Cloud Tasks queue   | `projects/condor-dev-0fa3/locations/us-central1/queues/booking-jobs` (applied 2026-12-06)            |
+| Dev Scheduler job       | `condor-api-sweep`, `*/15 * * * *` UTC => `POST /internal/jobs/sweep` (applied 2026-12-06)           |
+| Dev jobs invoker SA     | `condor-jobs-invoker@condor-dev-0fa3.iam.gserviceaccount.com` (applied 2026-12-06)                   |
 
 ## Bootstrap
 
@@ -270,7 +273,7 @@ Cloud Run's front end reserves URL paths ending in `z` on `*.run.app` URLs, so `
 
 ### Public access (decision)
 
-`api_allow_unauthenticated = true` (default) binds `allUsers` to `roles/run.invoker`: the web and mobile apps call the API directly, and the app verifies a Firebase ID token on every route except `/healthz` (`/internal/*` also needs the operator claim). Set it to `false` to require a Google IAM identity token on every request.
+`api_allow_unauthenticated = true` (default) binds `allUsers` to `roles/run.invoker`: the web and mobile apps call the API directly, and the app verifies a Firebase ID token on every route except `/healthz` (`/internal/*` also needs the operator claim) and `/internal/jobs/*` (Google OIDC token from the jobs invoker, see Background jobs). Set it to `false` to require a Google IAM identity token on every request.
 
 ### CPU outside requests (BE-23 pushes)
 
@@ -318,6 +321,58 @@ Deployer permissions (checked for INFRA-10, `iam.tf` / `artifact_registry.tf`): 
 Prod then runs the same pipeline after dev succeeds, waiting for an approval. It rebuilds the image from the same commit into prod's own registry.
 
 **Rollback.** Migrations only move forward. To roll the service back, run `gcloud run services update-traffic condor-api --to-revisions <previous>=100 --project condor-dev-0fa3 --region us-central1`, or revert the commit on `main`.
+
+## Background jobs (dev, `envs/dev/jobs.tf`)
+
+- **Invoker SA** `condor-jobs-invoker`: the identity in every OIDC token Cloud Tasks and Cloud Scheduler send. No roles, no keys. The runtime SA `condor-api-run` has `roles/iam.serviceAccountUser` on it (needed to create OIDC tasks) and `roles/cloudtasks.enqueuer` on the project (`iam.tf`).
+- **Cloud Tasks queue** `booking-jobs` (us-central1). Queue-level `http_target`: every task is sent to `https://condor-api-<project number>.us-central1.run.app` (`uri_override_enforce_mode = ALWAYS`) with an OIDC token for the invoker, whatever host or auth the task itself carries. A task only picks the path and body. 5 dispatches/s, 10 concurrent; up to 10 attempts over 1 hour (10 s to 10 min backoff); every attempt is logged (`resource.type="cloud_tasks_queue"`).
+- **Cloud Scheduler job** `condor-api-sweep`: `POST /internal/jobs/sweep` every 15 minutes (UTC), OIDC as the invoker, 60 s deadline, no retries.
+- **Service env** (added to `local.api_env`): `JOBS_OIDC_AUDIENCE` (the service's `https://condor-api-<number>.us-central1.run.app` URL), `JOBS_INVOKER_EMAIL`, `JOBS_QUEUE` (full queue name). Outputs: `jobs_oidc_audience`, `jobs_invoker_service_account_email`, `jobs_queue_id`.
+
+### How the app checks job calls
+
+The service is public, so Cloud Run does not check these tokens; the app does (`src/middleware/job-auth.ts`, mounted at `/internal/jobs` before the Firebase-operator `/internal` routes). It verifies the signature against Google's keys, the issuer (`accounts.google.com`), expiry, `aud == JOBS_OIDC_AUDIENCE` and `email == JOBS_INVOKER_EMAIL` with `email_verified`. A missing or invalid token gets a 401, and a valid Google token for any other identity gets a 403. Without both env vars the job routes aren't served.
+
+The audience is the deterministic `-<project number>` URL, built from parts so the service's own env can use it; a Terraform `check` warns if Cloud Run ever stops serving it.
+
+### Enqueueing a task (BE-19 / BE-21)
+
+From the app (runtime SA, `@google-cloud/tasks`):
+
+```ts
+await tasks.createTask({
+  parent: env.JOBS_QUEUE,
+  task: {
+    httpRequest: {
+      httpMethod: 'POST',
+      url: `${env.JOBS_OIDC_AUDIENCE}/internal/jobs/<job>`, // host is overridden by the queue anyway
+      headers: { 'Content-Type': 'application/json' },
+      body: Buffer.from(JSON.stringify(payload)).toString('base64'),
+      // oidcToken optional: the queue adds the invoker token.
+    },
+    scheduleTime: { seconds: Math.floor(runAt.getTime() / 1000) },
+    // name: `${env.JOBS_QUEUE}/tasks/<deterministic id>` to dedupe (a name stays reserved for about an hour after its task finishes)
+  },
+});
+```
+
+Handlers go in `src/routes/jobs.ts`. Cloud Tasks retries any non-2xx, so they must be idempotent. Avoid paths ending in `z` (Cloud Run reserves them on `*.run.app`).
+
+By hand:
+
+```bash
+gcloud tasks create-http-task --queue booking-jobs --location us-central1 --project condor-dev-0fa3 \
+  --url "$(terraform -chdir=infra/envs/dev output -raw jobs_oidc_audience)/internal/jobs/sweep" --method POST
+gcloud scheduler jobs run condor-api-sweep --location us-central1 --project condor-dev-0fa3
+```
+
+### Applied (2026-12-06)
+
+4 added, 1 changed (service env), 0 destroyed. The image `condor-api:49568c46b80e` was deployed by hand (revision `condor-api-00005-5gg`). Acceptance: task `infra7-acceptance-1796521228`, enqueued with no auth of its own, reached `POST /internal/jobs/sweep` as `condor-jobs-invoker` and got a 204. A call with no token got 401, a garbage token 401 (`malformed`), and a user's Google identity token 401 (`wrong audience`). The re-plan showed no changes.
+
+### Cost
+
+Cloud Tasks: first 1M operations a month free. Cloud Scheduler: 3 jobs free per billing account, then $0.10 per job per month. About 2,900 sweep requests a month are inside Cloud Run's free tier. **About $0–0.10 a month.**
 
 ## Checks
 
