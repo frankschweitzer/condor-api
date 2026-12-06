@@ -1,0 +1,136 @@
+# One environment's deploy, called by deploy.yml. Same steps as the manual
+# deploy in infra/README.md: build linux/amd64, push to Artifact Registry
+# tagged with the commit SHA, point the migration job at the image and run it
+# (--wait; a failed migration fails the deploy and the service is not
+# touched), roll the service to the image, then smoke-check /healthz/.
+#
+# Only the image changes. Env, secrets, scaling and IAM belong to Terraform
+# (infra/envs/<env>), which ignores the image.
+name: Deploy environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment (dev, prod). Prod's has required reviewers.
+        type: string
+        required: true
+      environment_url:
+        description: Shown on the deployment in GitHub.
+        type: string
+        required: false
+      sha:
+        description: Commit to build and deploy.
+        type: string
+        required: true
+      gcp_project:
+        type: string
+        required: true
+      region:
+        type: string
+        required: true
+      workload_identity_provider:
+        type: string
+        required: true
+      service_account:
+        type: string
+        required: true
+      service:
+        type: string
+        default: condor-api
+      migrate_job:
+        type: string
+        default: condor-api-migrate
+      repository:
+        description: Artifact Registry repository.
+        type: string
+        default: condor
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Build, migrate, deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.environment_url }}
+    # One deploy per environment at a time, never cancelled midway (a killed
+    # deploy could leave migrations applied and the old revision serving).
+    # A newer merge waiting here replaces an older one that hasn't started.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE: ${{ inputs.region }}-docker.pkg.dev/${{ inputs.gcp_project }}/${{ inputs.repository }}/condor-api:${{ inputs.sha }}
+      PROJECT: ${{ inputs.gcp_project }}
+      REGION: ${{ inputs.region }}
+      SERVICE: ${{ inputs.service }}
+      MIGRATE_JOB: ${{ inputs.migrate_job }}
+      SHA: ${{ inputs.sha }}
+      DEPLOY_ENV: ${{ inputs.environment }}
+    steps:
+      - name: Check configuration
+        env:
+          WIF_PROVIDER: ${{ inputs.workload_identity_provider }}
+          DEPLOYER_SA: ${{ inputs.service_account }}
+        run: |
+          missing=0
+          for v in WIF_PROVIDER DEPLOYER_SA PROJECT; do
+            if [ -z "${!v}" ]; then echo "::error::$v is empty (repo variables, see infra/README.md)"; missing=1; fi
+          done
+          exit "$missing"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      # Writes a short-lived external-account credential config (no key) to
+      # the workspace; .dockerignore keeps gha-creds-*.json out of the image.
+      - id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ inputs.workload_identity_provider }}
+          service_account: ${{ inputs.service_account }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Build and push image
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.revision=$SHA" \
+            -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Run migrations
+        run: |
+          gcloud run jobs update "$MIGRATE_JOB" --image "$IMAGE" --project "$PROJECT" --region "$REGION" --quiet
+          gcloud run jobs execute "$MIGRATE_JOB" --wait --project "$PROJECT" --region "$REGION" --quiet
+
+      - name: Deploy service
+        run: |
+          gcloud run services update "$SERVICE" --image "$IMAGE" --project "$PROJECT" --region "$REGION" --quiet
+
+      # *.run.app reserves paths ending in "z": bare /healthz gets Google's
+      # own 404. Keep the trailing slash.
+      - name: Smoke check
+        run: |
+          url="$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
+          for i in 1 2 3 4 5 6; do
+            code="$(curl -s -o /tmp/healthz.json -w '%{http_code}' --max-time 20 "$url/healthz/" || true)"
+            if [ "$code" = "200" ]; then
+              echo "GET $url/healthz/ -> 200 $(cat /tmp/healthz.json)"
+              echo "### Deployed \`$SHA\` to $DEPLOY_ENV: $url" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "attempt $i: GET $url/healthz/ -> $code"
+            sleep 10
+          done
+          echo "::error::$url/healthz/ did not return 200"
+          exit 1
