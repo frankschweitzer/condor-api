@@ -11,7 +11,7 @@ export interface BookingExpiryJobsDeps {
   notifier?: Notifier;
 }
 
-const expireBookingBody = z.object({
+export const expireBookingBody = z.object({
   bookingId: z.uuid(),
   expiresAt: z.coerce.date().optional(),
 });

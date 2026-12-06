@@ -1,5 +1,4 @@
 import { Router, type Request } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import {
@@ -10,6 +9,7 @@ import {
   requireGolfer,
   requireRole,
 } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import type { TaskEnqueuer } from '../jobs/task-enqueuer.js';
 import type { Notifier } from '../notifications/notifier.js';
@@ -44,7 +44,7 @@ export function viewerOf(req: Request): BookingViewer {
   return { golferId: golfer?.id ?? null, caddieId: caddie?.id ?? null, clubId: club?.id ?? null };
 }
 
-export const bookingIdParams = z.object({ id: z.uuid() });
+export const bookingIdParams = idParams;
 
 /**
  * Booking requests (BE-17) and their transitions (BE-18), mounted at the root

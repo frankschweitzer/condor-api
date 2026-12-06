@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireCaddie, requireClub } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import {
   applyInput,
@@ -20,8 +20,6 @@ export interface AffiliationsDeps {
   db: Db;
   verifier: TokenVerifier;
 }
-
-const idParams = z.object({ id: z.uuid() });
 
 /**
  * Caddie ↔ club affiliations (BE-13), mounted at the app root because the

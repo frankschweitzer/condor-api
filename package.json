@@ -17,7 +17,10 @@
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "create-club": "tsx --env-file-if-exists=.env src/scripts/create-club.ts",
-    "grant-operator": "tsx --env-file-if-exists=.env src/scripts/grant-operator.ts"
+    "grant-operator": "tsx --env-file-if-exists=.env src/scripts/grant-operator.ts",
+    "openapi": "tsx src/scripts/openapi.ts",
+    "openapi:check": "tsx src/scripts/openapi.ts --check",
+    "openapi:client": "openapi-typescript openapi/openapi.json -o test/client/schema.gen.d.ts && tsc -p test/client"
   },
   "repository": {
     "type": "git",
@@ -33,6 +36,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@asteasolutions/zod-to-openapi": "^9.1.0",
     "@google-cloud/tasks": "^7.3.1",
     "drizzle-orm": "^0.45.4",
     "drizzle-zod": "^0.8.3",
@@ -54,11 +58,18 @@
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
     "globals": "^17.14.0",
+    "openapi-fetch": "^0.17.0",
+    "openapi-typescript": "^7.13.0",
     "prettier": "^3.10.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.72.2",
     "vitest": "^5.1.0"
+  },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
   }
 }

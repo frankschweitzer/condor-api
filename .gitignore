@@ -20,3 +20,4 @@ override.tf.json
 .emulator-data/
 firebase-debug.log
 ui-debug.log
+test/client/schema.gen.d.ts

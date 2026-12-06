@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireGolfer } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import { availableCaddiesQuery, searchAvailableCaddies } from '../services/search.js';
 
@@ -23,7 +23,7 @@ export function searchRouter({ db, verifier }: SearchDeps) {
   /** The golfer's caddie list for `?tee_time=`, sorted, paginated. */
   router.get(
     '/clubs/:id/caddies/available',
-    validate({ params: z.object({ id: z.uuid() }), query: availableCaddiesQuery }),
+    validate({ params: idParams, query: availableCaddiesQuery }),
     async (req, res) => {
       const golferId = profileOf(req, 'golfer').id;
       res.json(await searchAvailableCaddies(db, golferId, req.params.id, req.query));

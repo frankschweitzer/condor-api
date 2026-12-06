@@ -9,6 +9,7 @@ import { bookingsRouter } from './routes/bookings.js';
 import { caddiesRouter } from './routes/caddies.js';
 import { clubBookingsRouter } from './routes/club-bookings.js';
 import { deviceTokensRouter } from './routes/device-tokens.js';
+import { docsRouter } from './routes/docs.js';
 import type { TaskEnqueuer } from './jobs/task-enqueuer.js';
 import type { Notifier } from './notifications/notifier.js';
 import { clubsRouter } from './routes/clubs.js';
@@ -38,9 +39,14 @@ export interface AppOptions {
    * /internal/jobs (INFRA-7). Omitted: those routes aren't served.
    */
   jobs?: JobsDeps;
+  /**
+   * Serve the Scalar API reference at /docs (BE-25). Default: on unless
+   * NODE_ENV=production. GET /openapi.json is always served.
+   */
+  docsUi?: boolean;
 }
 
-export function createApp({ logger, api, jobs }: AppOptions = {}) {
+export function createApp({ logger, api, jobs, docsUi }: AppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   // Request ID + access log first, so every later middleware has req.id / req.log.
@@ -48,6 +54,7 @@ export function createApp({ logger, api, jobs }: AppOptions = {}) {
   app.use(express.json());
 
   app.use(healthRouter);
+  app.use(docsRouter({ ui: docsUi ?? process.env.NODE_ENV !== 'production' }));
   // Before /internal: job calls carry a Google OIDC token, not a Firebase one.
   if (jobs && api) app.use('/internal/jobs', bookingExpiryJobsRouter(jobs, api)); // before jobsRouter's 404
   if (jobs) app.use('/internal/jobs', jobsRouter(jobs, api));

@@ -46,6 +46,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - name: OpenAPI spec is up to date
+        run: npm run openapi:check
+      - name: OpenAPI spec yields a typed client
+        run: npm run openapi:client
       - name: Apply migrations
         run: npm run db:migrate
       - run: npm test

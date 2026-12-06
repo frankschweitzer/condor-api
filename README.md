@@ -63,6 +63,7 @@ A user can hold several profiles (e.g. golfer and caddie). Memberships and affil
 - **Validation:** `validate({ body, query, params })` (`src/middleware/validate.ts`) parses each part with Zod, replaces it with the parsed value, and types `req` for the next handler. Query values are strings, so use `z.coerce` / `z.stringbool()` in query schemas. Build bodies from `src/db/zod.ts` with `.omit(serverOwned)` / `.pick()`.
 - **Errors:** every error response is `{ "error": { "code", "message", "details"? } }`. Throw `BadRequestError` (400), `UnauthorizedError` (401), `ForbiddenError` (403), `NotFoundError` (404), `ConflictError` (409), or `AppError(status, code, message)` from `src/http/errors.ts`; pass `{ code }` for a specific code such as `caddie_unavailable`. Validation failures are 400 `validation_failed` with `details: [{ source, field, message, code }]`, one per invalid field. Malformed JSON is 400 `invalid_json`. Anything else is a 500 `internal_error`; the real error and stack are logged, never sent. Express 5 forwards rejected promises, so async handlers can just throw.
 - **Logging:** pino JSON lines on stdout in Cloud Logging's format (`severity`, `message`, `time`); level from `LOG_LEVEL`. Each request gets an ID (the caller's `X-Request-Id` if it is safe, else Cloud Run's trace ID, else a UUID), echoed as `X-Request-Id` and bound to `req.log` as `requestId`. One access line per request (WARNING for 4xx, ERROR with `err` for 5xx). Only method, URL and status are logged, never headers. `/healthz` isn't logged. For readable local logs: `npm run dev | npx pino-pretty`.
+- **OpenAPI (BE-25):** the OpenAPI 3.1 spec is generated from the Zod schemas with `@asteasolutions/zod-to-openapi`. `src/openapi/paths.ts` lists every route with the same request schemas its `validate()` uses (imported, never copied); `src/openapi/schemas.ts` holds the response schemas, each pinned to its service's view type at compile time. A new or changed route needs an entry there and `npm run openapi`; `test/openapi.test.ts` fails if the spec and the mounted routes disagree, and CI fails if `openapi/openapi.json` is stale. Served at `GET /openapi.json` (always) and as a Scalar reference at `/docs` (not when `NODE_ENV=production`).
 - **Pagination:** `?limit=&offset=` via `pageQuery` (limit 1–100, default 20; offset ≤ 10 000) in `src/http/pagination.ts`. Query `fetchLimit(q)` rows (one extra) ordered by a unique key, then `toPage(rows, q)` returns `{ items, page: { limit, offset, nextOffset } }`; `nextOffset` is `null` on the last page.
 
 ## Scripts
@@ -83,12 +84,15 @@ A user can hold several profiles (e.g. golfer and caddie). Memberships and affil
 | `npm run db:studio`      | Open Drizzle Studio                         |
 | `npm run create-club`    | Onboard a club and its login (see below)    |
 | `npm run grant-operator` | Grant/revoke the operator custom claim      |
+| `npm run openapi`        | Regenerate `openapi/openapi.json`           |
+| `npm run openapi:check`  | Fail if `openapi/openapi.json` is stale     |
+| `npm run openapi:client` | Generate client types and typecheck a usage |
 
 ## CI
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`:
 
-- **Lint, test, build:** Node from `.nvmrc`, `npm ci`, `npm run lint`, `npm run db:migrate`, `npm test`, `npm run build`, against a Postgres 17 service container matching `docker-compose.yml`.
+- **Lint, test, build:** Node from `.nvmrc`, `npm ci`, `npm run lint`, `npm run openapi:check`, `npm run openapi:client`, `npm run db:migrate`, `npm test`, `npm run build`, against a Postgres 17 service container matching `docker-compose.yml`.
 - **Terraform fmt + validate:** `terraform fmt -check -recursive infra`, then `init -backend=false` and `validate` in `infra/bootstrap`, `infra/envs/dev` and `infra/envs/prod`. No GCP credentials are used.
 
 Actions are pinned to commit SHAs, the token is read-only, and a newer push cancels the older run. Deploys (image to Artifact Registry, migrations, Cloud Run, Workload Identity Federation) are not set up yet; they wait on Cloud SQL, Cloud Run and Artifact Registry (INFRA-2/3/4). Requiring these checks before merge is a branch-protection setting in GitHub (Settings → Branches), not part of the repo.
