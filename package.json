@@ -33,6 +33,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@google-cloud/tasks": "^7.3.1",
     "drizzle-orm": "^0.45.4",
     "drizzle-zod": "^0.8.3",
     "express": "^5.3.0",

@@ -97,15 +97,16 @@ Actions are pinned to commit SHAs, the token is read-only, and a newer push canc
 
 Environment variables are parsed with Zod in `src/config/env.ts`. The process exits at startup if any are invalid.
 
-| Var                           | Default                                          | Notes                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                    | `development`                                    | `development` \| `test` \| `production`                                                                                                 |
-| `PORT`                        | `8080`                                           | Cloud Run sets this                                                                                                                     |
-| `LOG_LEVEL`                   | `info`                                           | `debug` \| `info` \| `warn` \| `error`                                                                                                  |
-| `DATABASE_URL`                | `postgres://condor:condor@localhost:5432/condor` | Required in `production`; must be `postgres://` or `postgresql://`                                                                      |
-| `FIREBASE_PROJECT_ID`         | none                                             | Required except under `NODE_ENV=test`. Project whose ID tokens are accepted: `demo-condor` with the emulator, `condor-dev-0fa3` for dev |
-| `FIREBASE_AUTH_EMULATOR_HOST` | none                                             | `host:port` of the Firebase Auth emulator, e.g. `127.0.0.1:9099`. Refused in `production`                                               |
-| `PUSH_SENDER`                 | `log` for `demo-*` projects, else `fcm`          | How booking pushes go out: `fcm` (Firebase Cloud Messaging) or `log` (log only, nothing sent)                                           |
+| Var                           | Default                                             | Notes                                                                                                                                                                  |
+| ----------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                    | `development`                                       | `development` \| `test` \| `production`                                                                                                                                |
+| `PORT`                        | `8080`                                              | Cloud Run sets this                                                                                                                                                    |
+| `LOG_LEVEL`                   | `info`                                              | `debug` \| `info` \| `warn` \| `error`                                                                                                                                 |
+| `DATABASE_URL`                | `postgres://condor:condor@localhost:5432/condor`    | Required in `production`; must be `postgres://` or `postgresql://`                                                                                                     |
+| `FIREBASE_PROJECT_ID`         | none                                                | Required except under `NODE_ENV=test`. Project whose ID tokens are accepted: `demo-condor` with the emulator, `condor-dev-0fa3` for dev                                |
+| `FIREBASE_AUTH_EMULATOR_HOST` | none                                                | `host:port` of the Firebase Auth emulator, e.g. `127.0.0.1:9099`. Refused in `production`                                                                              |
+| `PUSH_SENDER`                 | `log` for `demo-*` projects, else `fcm`             | How booking pushes go out: `fcm` (Firebase Cloud Messaging) or `log` (log only, nothing sent)                                                                          |
+| `JOBS_ENQUEUER`               | `cloud-tasks` if `JOBS_QUEUE` is set, else `memory` | How booking expiry tasks are enqueued (BE-19): `cloud-tasks` (needs `JOBS_QUEUE` and `JOBS_OIDC_AUDIENCE`) or `memory` (logged only; the sweep still expires requests) |
 
 ## Auth (Firebase)
 
@@ -206,6 +207,15 @@ A golfer requests a caddie for a tee time; the booking starts `requested` and is
   - `POST /bookings/:id/decline` (the booking's caddie): `requested` → `declined`, also after `expiresAt` (same end state as the timeout).
   - `POST /bookings/:id/cancel` (the booking's golfer): `requested` → `cancelled`, or `confirmed` → `cancelled` before the tee time (409 `tee_time_passed` after).
   - Refusals, in order: 403 without the acting profile; 404 `booking_not_found` if the caller isn't on the booking; 403 `booking_action_forbidden` if they are, but not as the acting side; 409 `invalid_transition` (`details: { action, status }`) from any other status. Repeating an action that already took effect returns 200 unchanged. Each change is one conditional `UPDATE … WHERE status IN (…)`, so of two racing actions only one applies and the other gets 409 `invalid_transition` with the status it found. `declined` and `cancelled` free the caddie for search and new requests.
+
+### Request timeout (BE-19)
+
+A `requested` booking the caddie hasn't answered by `expiresAt` is declined by the system (the `timeout` action in `systemTransitions`, `requested` → `declined`; the golfer gets the `expired` push). Code in `src/jobs/booking-expiry.ts`:
+
+- **On create** (and on a club reassign, which sets a new `expiresAt`) a Cloud Task named `expire-booking-<id>-<expiresAt ms>` is enqueued on `JOBS_QUEUE` for `expiresAt`. The queue sets the host and the OIDC token; the task only has the path and body. A failed enqueue is logged and never fails the request.
+- **`POST /internal/jobs/expire-booking`** `{ bookingId, expiresAt }` (invoker OIDC token only) runs the timeout through `transitionBooking()`. It answers **200** `{ bookingId, outcome, status }` for every final outcome, so Cloud Tasks doesn't retry: `declined`, `already_declined`, `skipped` (accepted, cancelled, …: untouched), `stale` (task for an older `expiresAt`), `not_found`. Only a task that fires before its own `expiresAt` gets 409 `booking_not_expired` and is retried.
+- **Sweep:** every `/internal/jobs/sweep` (Cloud Scheduler, every 15 min) also declines expired `requested` bookings a task missed (`src/jobs/sweep/expire-requests.ts`).
+- Accept / decline / cancel leave the queued task in place (the runtime service account may only create tasks); it no-ops when it fires.
 
 ### Local: Firebase Auth emulator
 

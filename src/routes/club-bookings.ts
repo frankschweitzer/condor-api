@@ -4,6 +4,7 @@ import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireClub } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
+import type { TaskEnqueuer } from '../jobs/task-enqueuer.js';
 import type { Notifier } from '../notifications/notifier.js';
 import {
   afterBookingReassigned,
@@ -18,13 +19,15 @@ export interface ClubBookingsDeps {
   verifier: TokenVerifier;
   /** Booking pushes (BE-23); none when omitted. */
   notifier?: Notifier;
+  /** Expiry Cloud Tasks (BE-19); none when omitted. */
+  enqueuer?: TaskEnqueuer;
 }
 
 /**
  * The club's tee sheet and reassign (BE-20), mounted at the root before
  * /clubs. Authentication is per path so other paths fall through untouched.
  */
-export function clubBookingsRouter({ db, verifier, notifier }: ClubBookingsDeps) {
+export function clubBookingsRouter({ db, verifier, notifier, enqueuer }: ClubBookingsDeps) {
   const router = Router();
   const auth = authenticate({ verifier, db });
 
@@ -50,7 +53,7 @@ export function clubBookingsRouter({ db, verifier, notifier }: ClubBookingsDeps)
     validate({ params: z.object({ id: z.uuid() }), body: reassignInput }),
     async (req, res) => {
       const result = await reassignBooking(db, profileOf(req, 'club').id, req.params.id, req.body);
-      if (result.changed) await afterBookingReassigned(result, req.log, notifier);
+      if (result.changed) await afterBookingReassigned(result, req.log, notifier, enqueuer);
       res.json(result.booking);
     },
   );

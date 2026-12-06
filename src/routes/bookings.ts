@@ -10,6 +10,7 @@ import {
   requireGolfer,
 } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
+import type { TaskEnqueuer } from '../jobs/task-enqueuer.js';
 import type { Notifier } from '../notifications/notifier.js';
 import {
   afterBookingRequested,
@@ -33,6 +34,8 @@ export interface BookingsDeps {
   verifier: TokenVerifier;
   /** Booking pushes (BE-23); none when omitted. */
   notifier?: Notifier;
+  /** Expiry Cloud Tasks (BE-19); none when omitted (the sweep still expires). */
+  enqueuer?: TaskEnqueuer;
 }
 
 function viewerOf(req: Request): BookingViewer {
@@ -47,7 +50,7 @@ const bookingIdParams = z.object({ id: z.uuid() });
  * before /caddies (whose GET /:id would otherwise take /caddies/me/bookings).
  * Authentication is per path so other paths fall through untouched.
  */
-export function bookingsRouter({ db, verifier, notifier }: BookingsDeps) {
+export function bookingsRouter({ db, verifier, notifier, enqueuer }: BookingsDeps) {
   const router = Router();
   const auth = authenticate({ verifier, db });
   router.use('/golfers/me/bookings', auth, requireGolfer);
@@ -66,7 +69,7 @@ export function bookingsRouter({ db, verifier, notifier }: BookingsDeps) {
     async (req, res) => {
       const golferId = profileOf(req, 'golfer').id;
       const { booking, created } = await createBookingRequest(db, golferId, req.body);
-      if (created) await afterBookingRequested(booking, req.log, notifier);
+      if (created) await afterBookingRequested(booking, req.log, notifier, enqueuer);
       res.status(created ? 201 : 200).json(booking);
     },
   );

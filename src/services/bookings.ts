@@ -1,4 +1,6 @@
 import { aliasedTable, and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { enqueueBookingExpiry } from '../jobs/booking-expiry.js';
+import type { TaskEnqueuer } from '../jobs/task-enqueuer.js';
 import type { Logger } from '../logger.js';
 import { noopNotifier, type Notifier } from '../notifications/notifier.js';
 import { z } from 'zod';
@@ -99,7 +101,8 @@ export async function selectViews(
   return rows.map((r) => ({ ...r.booking, club: r.club, caddie: r.caddie, golfer: r.golfer }));
 }
 
-const bookingNotFound = () => new NotFoundError('Booking not found', { code: 'booking_not_found' });
+export const bookingNotFound = () =>
+  new NotFoundError('Booking not found', { code: 'booking_not_found' });
 
 // ---- Refusals ----
 
@@ -270,12 +273,14 @@ export async function assertNotOwnCaddieProfile(db: Db, golferId: string, caddie
  * (the booking is already committed).
  *   BE-23: push the new request to the caddie (best effort; see Notifier).
  *   BE-19: enqueue a Cloud Task at booking.expiresAt that declines the request
- *          if it is still `requested`.
+ *          if it is still `requested` (a failed enqueue is logged; the sweep
+ *          covers it).
  */
 export async function afterBookingRequested(
   booking: Booking,
   log: Logger,
   notifier: Notifier = noopNotifier,
+  enqueuer?: TaskEnqueuer,
 ): Promise<void> {
   log.info(
     {
@@ -287,7 +292,10 @@ export async function afterBookingRequested(
     },
     'booking requested',
   );
-  await notifier.bookingEvent('requested', booking.id, log);
+  await Promise.all([
+    notifier.bookingEvent('requested', booking.id, log),
+    enqueuer && enqueueBookingExpiry(enqueuer, booking, log),
+  ]);
 }
 
 // ---- Read ----

@@ -36,6 +36,11 @@ const baseSchema = z.object({
     .string()
     .regex(/^projects\/[^/]+\/locations\/[^/]+\/queues\/[^/]+$/, 'must be a full queue name')
     .optional(),
+  // How booking jobs are enqueued (BE-19): `cloud-tasks` creates real tasks
+  // on JOBS_QUEUE, `memory` only records and logs them (the sweep still
+  // expires bookings). Default: `cloud-tasks` when JOBS_QUEUE is set, else
+  // `memory`. See taskEnqueuerKind().
+  JOBS_ENQUEUER: z.enum(['cloud-tasks', 'memory']).optional(),
 });
 
 interface LoadEnvOptions {
@@ -74,6 +79,9 @@ const envSchema = ({ requireFirebase = true }: LoadEnvOptions = {}) =>
         'set JOBS_OIDC_AUDIENCE and JOBS_INVOKER_EMAIL together, or neither',
       );
     }
+    if (taskEnqueuerKind(env) === 'cloud-tasks' && !(env.JOBS_QUEUE && env.JOBS_OIDC_AUDIENCE)) {
+      issue('JOBS_ENQUEUER', 'JOBS_ENQUEUER=cloud-tasks needs JOBS_QUEUE and JOBS_OIDC_AUDIENCE');
+    }
     if (failed) return z.NEVER;
     return { ...env, DATABASE_URL: env.DATABASE_URL ?? LOCAL_DATABASE_URL };
   });
@@ -101,4 +109,11 @@ export function pushSenderKind(
 ): 'fcm' | 'log' {
   if (env.PUSH_SENDER) return env.PUSH_SENDER;
   return !env.FIREBASE_PROJECT_ID || env.FIREBASE_PROJECT_ID.startsWith('demo-') ? 'log' : 'fcm';
+}
+
+/** The task enqueuer to use: JOBS_ENQUEUER if set, else `cloud-tasks` when JOBS_QUEUE is set, else `memory`. */
+export function taskEnqueuerKind(
+  env: Pick<Env, 'JOBS_ENQUEUER' | 'JOBS_QUEUE'>,
+): 'cloud-tasks' | 'memory' {
+  return env.JOBS_ENQUEUER ?? (env.JOBS_QUEUE ? 'cloud-tasks' : 'memory');
 }
