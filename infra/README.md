@@ -16,11 +16,11 @@ infra/
     cloud-sql-postgres/   # Cloud SQL Postgres instance, app db + user, password in Secret Manager
 ```
 
-| Root module | State location                                    | Creates                                                                                                                                                                                                                                                                                   |
-| ----------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket                                                                                                                                                                                    |
-| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`), Cloud SQL Postgres (`cloudsql.tf`), Artifact Registry (`artifact_registry.tf`), Cloud Run service + migration job (`cloudrun.tf`), Cloud Tasks queue + Cloud Scheduler job (`jobs.tf`) on the dev project |
-| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                                                                                                                                                                                                      |
+| Root module | State location                                    | Creates                                                                                                                                                                                                                                                                                                                                         |
+| ----------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket                                                                                                                                                                                                                                          |
+| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`), Cloud SQL Postgres (`cloudsql.tf`), Artifact Registry (`artifact_registry.tf`), Cloud Run service + migration job (`cloudrun.tf`), Cloud Tasks queue + Cloud Scheduler job (`jobs.tf`), condor-web Hosting deployer + WIF (`web_hosting.tf`) on the dev project |
+| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                                                                                                                                                                                                                                                            |
 
 The state bucket lives in the prod project in `us-central1` (inside the Cloud Storage free tier) and has versioning on, uniform bucket-level access, public access prevention, and keeps the last 20 old versions of each state file.
 
@@ -58,6 +58,7 @@ The bootstrap has been applied. Its state is in the bucket, like every other roo
 | Dev Cloud Tasks queue   | `projects/condor-dev-0fa3/locations/us-central1/queues/booking-jobs` (applied 2026-12-06)            |
 | Dev Scheduler job       | `condor-api-sweep`, `*/15 * * * *` UTC => `POST /internal/jobs/sweep` (applied 2026-12-06)           |
 | Dev jobs invoker SA     | `condor-jobs-invoker@condor-dev-0fa3.iam.gserviceaccount.com` (applied 2026-12-06)                   |
+| Dev web deployer SA     | `condor-web-deployer@condor-dev-0fa3.iam.gserviceaccount.com` (WEB-0, applied 2026-12-06)            |
 
 ## Bootstrap
 
@@ -321,6 +322,16 @@ Deployer permissions (checked for INFRA-10, `iam.tf` / `artifact_registry.tf`): 
 Prod then runs the same pipeline after dev succeeds, waiting for an approval. It rebuilds the image from the same commit into prod's own registry.
 
 **Rollback.** Migrations only move forward. To roll the service back, run `gcloud run services update-traffic condor-api --to-revisions <previous>=100 --project condor-dev-0fa3 --region us-central1`, or revert the commit on `main`.
+
+## condor-web on Firebase Hosting (WEB-0, `envs/dev/web_hosting.tf`)
+
+[condor-web](https://github.com/frankschweitzer/condor-web) deploys to the project's default Hosting site, https://condor-dev-0fa3.web.app, from its own GitHub Actions on every merge to `main`. Its `firebase.json` rewrites `/api/**` to the Cloud Run service `condor-api`; Hosting forwards the path unchanged and the app strips the `/api` prefix (`src/middleware/api-prefix.ts`), so the browser calls the API same-origin with no CORS.
+
+- **Deployer SA** `condor-web-deployer`: `roles/firebasehosting.admin`, `roles/run.viewer` (firebase-tools reads the rewrite's service) and `roles/serviceusage.serviceUsageConsumer`. No keys. Separate from `condor-deployer`, so neither repo gets the other's rights.
+- **WIF provider** `condor-web` in the existing `github` pool. Its condition accepts only `frankschweitzer/condor-web` (name and numeric ID) on `refs/heads/main`, and the SA is bound to `attribute.repository/frankschweitzer/condor-web`. It does **not** map `attribute.ref`: `condor-deployer` is bound to the pool-wide `attribute.ref/refs/heads/main` set, and leaving that attribute unmapped keeps condor-web tokens out of it.
+- `firebasehosting.googleapis.com` is declared (it was already on, enabled by Firebase).
+- condor-web repo variables: `GCP_WIF_PROVIDER` = `terraform output -raw github_web_workload_identity_provider`, `GCP_DEPLOYER_SA` = `terraform output -raw web_deployer_service_account_email`, and `VITE_FIREBASE_API_KEY` = the `apiKey` of `firebase_web_config` (public).
+- Health through Hosting: `curl https://condor-dev-0fa3.web.app/api/healthz`.
 
 ## Background jobs (dev, `envs/dev/jobs.tf`)
 
