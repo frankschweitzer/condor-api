@@ -1,5 +1,6 @@
 import express from 'express';
 import { createLogger, httpLogger, type Logger } from './logger.js';
+import { stripApiPrefix } from './middleware/api-prefix.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import { affiliationsRouter } from './routes/affiliations.js';
 import { availabilityRouter } from './routes/availability.js';
@@ -52,6 +53,8 @@ export function createApp({ logger, api, jobs, docsUi }: AppOptions = {}) {
   // Request ID + access log first, so every later middleware has req.id / req.log.
   app.use(httpLogger(logger ?? createLogger({ level: process.env.VITEST ? 'silent' : 'info' })));
   app.use(express.json());
+  // condor-web reaches the API through Firebase Hosting at /api/** (WEB-0).
+  app.use(stripApiPrefix);
 
   app.use(healthRouter);
   app.use(docsRouter({ ui: docsUi ?? process.env.NODE_ENV !== 'production' }));
