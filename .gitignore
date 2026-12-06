@@ -21,3 +21,6 @@ override.tf.json
 firebase-debug.log
 ui-debug.log
 test/client/schema.gen.d.ts
+
+# npm run seed:dev: generated seed-user passwords
+.seed-dev.local.json

@@ -84,6 +84,7 @@ A user can hold several profiles (e.g. golfer and caddie). Memberships and affil
 | `npm run db:studio`      | Open Drizzle Studio                         |
 | `npm run create-club`    | Onboard a club and its login (see below)    |
 | `npm run grant-operator` | Grant/revoke the operator custom claim      |
+| `npm run seed:dev`       | Fill dev with test data (see below)         |
 | `npm run openapi`        | Regenerate `openapi/openapi.json`           |
 | `npm run openapi:check`  | Fail if `openapi/openapi.json` is stale     |
 | `npm run openapi:client` | Generate client types and typecheck a usage |
@@ -278,6 +279,23 @@ Booking events push to the other side's devices through Firebase Cloud Messaging
 
 Every push carries `data: { type: 'booking.<event>', bookingId, status }` for the app to open the booking. Pushes are sent after the booking change is committed and are best effort: a failure is logged (`push failed`) and never changes the response; a slow send holds the response for at most 2 s, then finishes in the background. Tokens FCM reports as unregistered or invalid are deleted. Senders live in `src/notifications/` behind the `PushSender` interface; tests use `fakePushSender()` (test/helpers/push.ts) and never send real pushes. Locally (`demo-condor`) pushes are only logged.
 
+### Seeding dev
+
+`npm run seed:dev` fills the dev club with test data so the web app's Roster, Members and Activity screens have something to show. It goes through the deployed API only (no database access, no Admin SDK, no service-account keys) and refuses any target other than `https://condor-api-hpgw2rr6aq-uc.a.run.app` or a localhost URL.
+
+```bash
+npm run seed:dev                                   # dev Cloud Run
+npm run seed:dev -- --base-url http://localhost:8080 --club-id <uuid>
+```
+
+- **Users**: 4 caddies and 4 golfers, `seed-caddie-N@example.com` / `seed-golfer-N@example.com`, created with Firebase Auth's public REST API (`accounts:signUp`, or `accounts:signInWithPassword` when they exist). The web API key comes from `SEED_FIREBASE_API_KEY` or the dev site's public `/__/firebase/init.json`. Passwords are generated once and kept in the gitignored `.seed-dev.local.json` (mode 600); they are never printed. Lose that file and you need to delete the seed users in the Firebase console before rerunning. With `FIREBASE_AUTH_EMULATOR_HOST` set, users go to the emulator instead.
+- **Profiles and applications**: caddie and golfer profiles, each caddie applies to the club, each golfer asks for membership.
+- **Club steps**: with `SEED_CLUB_EMAIL` and `SEED_CLUB_PASSWORD` in `.env` (the club login from `npm run create-club`), the script signs in as the club, approves three caddies and three golfers, leaves one of each pending, and sets levels A and B on two caddies. Without them it skips this and prints what is left to approve in the web app; approve there and rerun. It then needs the club ID from `--club-id`, `SEED_CLUB_ID`, or the previous run (saved in the state file).
+- **Availability**: each approved caddie publishes one daily window, 05:30 to 21:00 club time.
+- **Bookings** (need an approved caddie and an active member): one round about 45 minutes out that is accepted, checked in, completed and reviewed by both sides (check-in opens 60 minutes before the tee time); then over the next four days one `confirmed`, two `requested`, one `declined`, one `cancelled` and, with the club login, one `reassigned` (accepted, then moved to another caddie by the club, so back to `requested`). Tee times are picked with `GET /clubs/{id}/caddies/available`, so they respect the club's round length, the travel buffer and any daily loop cap. Requested bookings auto-decline after the club's response window.
+
+Reruns reuse users, profiles, applications and windows; each run adds a new set of bookings. It ends with a summary of what exists and what was created, without secrets.
+
 ### Local against the real dev project
 
 ```bash
@@ -302,7 +320,7 @@ src/
   auth/           # firebase-admin: token verifier + admin client (AuthAdmin)
   routes/         # HTTP routers (/internal: operator-only)
   services/       # Business logic
-  scripts/        # Operator CLIs (create-club, grant-operator)
+  scripts/        # Operator CLIs (create-club, grant-operator, seed-dev)
   middleware/     # Express middleware (errors, validation, auth)
   db/
     client.ts     # createDb(): Drizzle + node-postgres pool
