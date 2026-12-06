@@ -25,6 +25,17 @@ const baseSchema = z.object({
   // Messaging, `log` only logs them. Default: `log` for demo-* (emulator)
   // projects, which have no FCM, else `fcm`. See pushSenderKind().
   PUSH_SENDER: z.enum(['fcm', 'log']).optional(),
+  // Cloud Tasks / Cloud Scheduler job endpoints (INFRA-7, /internal/jobs).
+  // Set both to serve them: calls must carry a Google OIDC token with this
+  // audience (the service's run.app URL), minted for this service account.
+  JOBS_OIDC_AUDIENCE: z.url({ protocol: /^https?$/ }).optional(),
+  JOBS_INVOKER_EMAIL: z.email().optional(),
+  // Full queue name for enqueueing tasks (BE-19 / BE-21), e.g.
+  // projects/<p>/locations/us-central1/queues/booking-jobs.
+  JOBS_QUEUE: z
+    .string()
+    .regex(/^projects\/[^/]+\/locations\/[^/]+\/queues\/[^/]+$/, 'must be a full queue name')
+    .optional(),
 });
 
 interface LoadEnvOptions {
@@ -56,6 +67,12 @@ const envSchema = ({ requireFirebase = true }: LoadEnvOptions = {}) =>
     // Never silently fall back to localhost in production.
     if (!env.DATABASE_URL && env.NODE_ENV === 'production') {
       issue('DATABASE_URL', 'DATABASE_URL is required in production');
+    }
+    if (!env.JOBS_OIDC_AUDIENCE !== !env.JOBS_INVOKER_EMAIL) {
+      issue(
+        'JOBS_OIDC_AUDIENCE',
+        'set JOBS_OIDC_AUDIENCE and JOBS_INVOKER_EMAIL together, or neither',
+      );
     }
     if (failed) return z.NEVER;
     return { ...env, DATABASE_URL: env.DATABASE_URL ?? LOCAL_DATABASE_URL };

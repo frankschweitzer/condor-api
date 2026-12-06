@@ -52,6 +52,30 @@ describe('loadEnv', () => {
     expect(loadEnv({ NODE_ENV: 'test' }).FIREBASE_PROJECT_ID).toBeUndefined();
   });
 
+  it('accepts the job (INFRA-7) settings together', () => {
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      JOBS_OIDC_AUDIENCE: 'https://condor-api-1.us-central1.run.app',
+      JOBS_INVOKER_EMAIL: 'condor-jobs-invoker@p.iam.gserviceaccount.com',
+      JOBS_QUEUE: 'projects/p/locations/us-central1/queues/booking-jobs',
+    });
+    expect(env.JOBS_OIDC_AUDIENCE).toBe('https://condor-api-1.us-central1.run.app');
+    expect(env.JOBS_QUEUE).toBe('projects/p/locations/us-central1/queues/booking-jobs');
+  });
+
+  it('requires JOBS_OIDC_AUDIENCE and JOBS_INVOKER_EMAIL together', () => {
+    expect(() =>
+      loadEnv({ NODE_ENV: 'test', JOBS_OIDC_AUDIENCE: 'https://condor-api-1.us-central1.run.app' }),
+    ).toThrow(/together, or neither/);
+    expect(() =>
+      loadEnv({ NODE_ENV: 'test', JOBS_INVOKER_EMAIL: 'x@p.iam.gserviceaccount.com' }),
+    ).toThrow(/together, or neither/);
+  });
+
+  it('rejects a short JOBS_QUEUE', () => {
+    expect(() => loadEnv({ NODE_ENV: 'test', JOBS_QUEUE: 'booking-jobs' })).toThrow(/JOBS_QUEUE/);
+  });
+
   it('rejects a malformed FIREBASE_PROJECT_ID', () => {
     expect(() => loadEnv({ FIREBASE_PROJECT_ID: 'Not A Project' })).toThrow(
       /at FIREBASE_PROJECT_ID/,

@@ -11,6 +11,7 @@ import type { Notifier } from './notifications/notifier.js';
 import { clubsRouter } from './routes/clubs.js';
 import { healthRouter } from './routes/health.js';
 import { internalRouter, type InternalDeps } from './routes/internal.js';
+import { jobsRouter, type JobsDeps } from './routes/jobs.js';
 import { meRouter } from './routes/me.js';
 import { membershipsRouter } from './routes/memberships.js';
 import { searchRouter } from './routes/search.js';
@@ -26,9 +27,14 @@ export interface AppOptions {
     /** Booking push notifications (BE-23). Omitted: bookings notify no one. */
     notifier?: Notifier;
   };
+  /**
+   * OIDC check for the Cloud Tasks / Cloud Scheduler endpoints at
+   * /internal/jobs (INFRA-7). Omitted: those routes aren't served.
+   */
+  jobs?: JobsDeps;
 }
 
-export function createApp({ logger, api }: AppOptions = {}) {
+export function createApp({ logger, api, jobs }: AppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   // Request ID + access log first, so every later middleware has req.id / req.log.
@@ -36,6 +42,8 @@ export function createApp({ logger, api }: AppOptions = {}) {
   app.use(express.json());
 
   app.use(healthRouter);
+  // Before /internal: job calls carry a Google OIDC token, not a Firebase one.
+  if (jobs) app.use('/internal/jobs', jobsRouter(jobs));
   if (api) app.use('/internal', internalRouter(api));
   if (api) app.use(affiliationsRouter(api)); // before /caddies and /clubs: they authenticate router-wide
   if (api) app.use(availabilityRouter(api)); // before /caddies, same reason

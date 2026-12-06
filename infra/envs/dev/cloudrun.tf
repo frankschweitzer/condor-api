@@ -37,12 +37,12 @@ locals {
   api_placeholder_image = "us-docker.pkg.dev/cloudrun/container/hello"
 
   # Settings the service and the migration job share.
-  api_env = {
+  api_env = merge({
     NODE_ENV            = "production"
     FIREBASE_PROJECT_ID = local.project_id # Firebase lives in the GCP project
     LOG_LEVEL           = "info"
     PUSH_SENDER         = "fcm"
-  }
+  }, local.jobs_env)                # JOBS_* for /internal/jobs (INFRA-7, jobs.tf)
   cloudsql_mount_path = "/cloudsql" # DATABASE_URL uses host=/cloudsql/<connection name>
 }
 

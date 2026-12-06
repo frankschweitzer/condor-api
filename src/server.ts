@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { createFirebaseAdmin } from './auth/admin.js';
+import { createGoogleOidcVerifier } from './auth/google-oidc.js';
 import { createFirebaseVerifier } from './auth/verifier.js';
 import { loadEnv, pushSenderKind } from './config/env.js';
 import { createDb } from './db/client.js';
@@ -20,8 +21,18 @@ const pushSender =
     ? createFirebasePushSender(firebase.projectId)
     : logPushSender(logger);
 const notifier = createNotifier({ db, sender: pushSender });
+// Cloud Tasks / Scheduler endpoints (INFRA-7); loadEnv() checks both are set or neither.
+const jobs =
+  env.JOBS_OIDC_AUDIENCE && env.JOBS_INVOKER_EMAIL
+    ? {
+        verifier: createGoogleOidcVerifier({ audience: env.JOBS_OIDC_AUDIENCE }),
+        invokerEmail: env.JOBS_INVOKER_EMAIL,
+      }
+    : undefined;
+if (!jobs) logger.warn('JOBS_OIDC_AUDIENCE / JOBS_INVOKER_EMAIL unset: /internal/jobs not served');
 const app = createApp({
   logger,
+  jobs,
   api: {
     db,
     verifier: createFirebaseVerifier(firebase),
