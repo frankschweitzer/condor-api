@@ -16,11 +16,11 @@ infra/
     cloud-sql-postgres/   # Cloud SQL Postgres instance, app db + user, password in Secret Manager
 ```
 
-| Root module | State location                                    | Creates                                                                                                                               |
-| ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket                                |
-| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`), Cloud SQL Postgres (`cloudsql.tf`) on the dev project |
-| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                                                  |
+| Root module | State location                                    | Creates                                                                                                                                                                                                                              |
+| ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket                                                                                                                               |
+| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`), Cloud SQL Postgres (`cloudsql.tf`), Artifact Registry (`artifact_registry.tf`), Cloud Run service + migration job (`cloudrun.tf`) on the dev project |
+| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                                                                                                                                                 |
 
 The state bucket lives in the prod project in `us-central1` (inside the Cloud Storage free tier) and has versioning on, uniform bucket-level access, public access prevention, and keeps the last 20 old versions of each state file.
 
@@ -52,6 +52,9 @@ The bootstrap has been applied. Its state is in the bucket, like every other roo
 | Dev deployer SA         | `condor-deployer@condor-dev-0fa3.iam.gserviceaccount.com` (applied)                                  |
 | Dev GitHub WIF provider | `projects/329398967978/locations/global/workloadIdentityPools/github/providers/condor-api` (applied) |
 | Dev Cloud SQL           | `condor-dev-0fa3:us-central1:condor-dev-pg` (Postgres 17.11, db-f1-micro; applied, migrations run)   |
+| Dev image repository    | `us-central1-docker.pkg.dev/condor-dev-0fa3/condor/condor-api` (applied)                             |
+| Dev Cloud Run service   | `condor-api`, https://condor-api-hpgw2rr6aq-uc.a.run.app (applied 2026-12-06, public)                |
+| Dev migration job       | `condor-api-migrate` (applied; first run 2026-12-06 succeeded)                                       |
 
 ## Bootstrap
 
@@ -162,7 +165,7 @@ No service-account keys exist anywhere: Cloud Run runs as the runtime account, a
 | Account           | Email                                                     | Roles (and why)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ----------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Cloud Run runtime | `condor-api-run@condor-dev-0fa3.iam.gserviceaccount.com`  | `roles/cloudsql.client` (connect to Cloud SQL) · `roles/cloudtasks.enqueuer` (background jobs) · custom `condorFcmSender` = `cloudmessaging.messages.create` only (push, BE-23; narrower than `roles/firebasecloudmessaging.admin`) · custom `condorFirebaseAuthUserManager` = `firebaseauth.users.{create,get,update,delete,sendEmail}` (`/internal/clubs` club onboarding, BE-9; narrower than `roles/firebaseauth.admin`) · `roles/secretmanager.secretAccessor` **per secret**, only on secrets listed in `local.runtime_secret_ids` |
-| CI deployer       | `condor-deployer@condor-dev-0fa3.iam.gserviceaccount.com` | `roles/run.developer` (deploy revisions, no IAM changes) · `roles/artifactregistry.writer` (push images; INFRA-4 may narrow to its repo) · `roles/iam.serviceAccountUser` on the runtime account only                                                                                                                                                                                                                                                                                                                                    |
+| CI deployer       | `condor-deployer@condor-dev-0fa3.iam.gserviceaccount.com` | `roles/run.developer` (deploy revisions, no IAM changes) · `roles/artifactregistry.writer` on the `condor` repository only (push images; `artifact_registry.tf`) · `roles/iam.serviceAccountUser` on the runtime account only                                                                                                                                                                                                                                                                                                            |
 
 Not granted: `roles/logging.logWriter` / `roles/cloudtrace.agent`. Cloud Run ships stdout logs without them and the app emits no traces. Add them if a client library starts writing logs or traces directly.
 
@@ -231,6 +234,59 @@ DATABASE_URL="postgres://condor:$(gcloud secrets versions access latest --secret
 | **Total**                               | **~ $10**   |
 
 About 20% of the dev budget ($50). The instance bills while it runs, used or not; to pause, `gcloud sql instances patch condor-dev-pg --activation-policy=NEVER --project condor-dev-0fa3` (storage is still billed). `db-g1-small` would be ~$26/month; HA (`REGIONAL`) roughly doubles instance and storage cost.
+
+## Cloud Run (dev, `envs/dev/cloudrun.tf`, `envs/dev/artifact_registry.tf`)
+
+- **Artifact Registry** repo `condor` (Docker, us-central1). Images: `us-central1-docker.pkg.dev/condor-dev-0fa3/condor/condor-api:<git sha>` (`terraform output -raw api_image_repository`). Cleanup keeps the 5 newest versions and deletes the rest after 30 days. The deployer can push to this repo only.
+- **Service** `condor-api`: runs as `condor-api-run`, Cloud SQL connection mounted at `/cloudsql`, `DATABASE_URL` from secret `condor-database-url`, plus `NODE_ENV=production`, `FIREBASE_PROJECT_ID=<project>`, `PUSH_SENDER=fcm`, `LOG_LEVEL=info`. 1 vCPU / 512 MiB, 80 concurrent requests, **min 0 / max 2 instances** (max 2 also bounds Postgres connections: up to 10 per instance, db-f1-micro allows ~25). Request-based billing (CPU throttled outside requests). Deletion protection on.
+- **Migration job** `condor-api-migrate`: same image, runs `node dist/db/migrate.js` (`NODE_ENV` + `DATABASE_URL` only), no retries, 10 min timeout.
+
+### Who owns the image
+
+Terraform owns the configuration; **deploys own the image**. Both resources `ignore_changes` their image, so a plan never rolls a deploy back. Terraform created them with Google's public placeholder `us-docker.pkg.dev/cloudrun/container/hello` because a service can't exist without an image. Change env, secrets, scaling or IAM in Terraform; change the image with gcloud (by hand now, CI on merge from INFRA-10).
+
+### Deploy (first deploy and every one after)
+
+Build for `linux/amd64` (Cloud Run's platform; needed on Apple silicon), push, migrate, then roll the service:
+
+```bash
+IMG="$(terraform -chdir=infra/envs/dev output -raw api_image_repository):$(git rev-parse --short=12 HEAD)"
+gcloud auth configure-docker us-central1-docker.pkg.dev
+docker build --platform linux/amd64 -t "$IMG" . && docker push "$IMG"
+
+R="--project condor-dev-0fa3 --region us-central1"
+gcloud run jobs update condor-api-migrate --image "$IMG" $R
+gcloud run jobs execute condor-api-migrate --wait $R
+gcloud run services update condor-api --image "$IMG" $R
+```
+
+Only `--image` is changed. Don't use `gcloud run deploy` flags that set env, secrets or scaling: Terraform would revert them on the next apply.
+
+First deploy (2026-12-06): image `condor-api:49a13aa4e260`, migration execution `condor-api-migrate-bnj7m` succeeded, revision `condor-api-00002-cv9` serving 100%, and the re-plan showed no changes.
+
+### Health check URL
+
+Cloud Run's front end reserves URL paths ending in `z` on `*.run.app` URLs, so `GET /healthz` gets Google's own 404 and never reaches the container. Use **`/healthz/`** (Express matches it to the same route): `curl https://condor-api-hpgw2rr6aq-uc.a.run.app/healthz/` → `200 {"status":"ok",...}`. Cloud Run's own probes call the container directly, so they aren't affected. A custom domain behind a load balancer wouldn't have this limit.
+
+### Public access (decision)
+
+`api_allow_unauthenticated = true` (default) binds `allUsers` to `roles/run.invoker`: the web and mobile apps call the API directly, and the app verifies a Firebase ID token on every route except `/healthz` (`/internal/*` also needs the operator claim). Set it to `false` to require a Google IAM identity token on every request.
+
+### CPU outside requests (BE-23 pushes)
+
+`api_cpu_always_allocated = false` in dev. The notifier waits up to 2 s for a push inside the request, so most finish before the response. A slower push keeps running in the background, but with CPU throttled it may stall until the instance's next request. Setting the variable to `true` (gcloud's `--no-cpu-throttling`) switches to instance-based billing: every second an instance is up is billed, including ~15 idle minutes after the last request. Light dev traffic likely stays in the free tier; an instance that never goes idle would cost about $45/month (1 vCPU, 512 MiB). Recommended for prod, not dev.
+
+### Cost (estimate, list prices from memory)
+
+| Item                                                          | ~ per month |
+| ------------------------------------------------------------- | ----------- |
+| Cloud Run at min 0, request-based (dev traffic: free tier)    | $0          |
+| Migration job runs (seconds each)                             | $0          |
+| Artifact Registry storage (0.5 GB free, then $0.10/GB)        | $0–0.20     |
+| Secret Manager accesses (one per instance start; 10,000 free) | $0          |
+| **Total**                                                     | **< $1**    |
+
+With Cloud SQL, dev is about $11 of the $50 budget.
 
 ## Checks
 

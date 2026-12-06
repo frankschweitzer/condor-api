@@ -111,8 +111,8 @@ locals {
   deployer_project_roles = {
     # Deploy new Cloud Run revisions; cannot change the service's IAM policy.
     run_developer = "roles/run.developer"
-    # Push images. INFRA-4 can narrow this to its repository.
-    artifactregistry_writer = "roles/artifactregistry.writer"
+    # Pushing images is granted on the Artifact Registry repository only
+    # (artifact_registry.tf), not project-wide.
   }
 }
 
