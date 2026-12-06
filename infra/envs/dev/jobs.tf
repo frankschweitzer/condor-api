@@ -121,10 +121,9 @@ resource "google_cloud_scheduler_job" "sweep" {
   # The service's request timeout is 60s.
   attempt_deadline = "60s"
 
-  # The next run is 15 minutes away; don't pile retries on top.
-  retry_config {
-    retry_count = 0
-  }
+  # No retry_config: the default (retry_count 0) is what we want, since the
+  # next run is 15 minutes away. An explicit retry_count = 0 is not stored by
+  # the API and shows as a perpetual diff.
 
   http_target {
     http_method = "POST"
