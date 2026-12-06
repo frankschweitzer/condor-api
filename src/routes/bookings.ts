@@ -8,6 +8,7 @@ import {
   profileOf,
   requireCaddie,
   requireGolfer,
+  requireRole,
 } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import type { TaskEnqueuer } from '../jobs/task-enqueuer.js';
@@ -24,8 +25,8 @@ import {
 } from '../services/bookings.js';
 import {
   afterBookingTransition,
-  bookingActions,
-  bookingTransitions,
+  actorsOf,
+  responseActions,
   transitionBooking,
 } from '../services/booking-transitions.js';
 
@@ -38,12 +39,12 @@ export interface BookingsDeps {
   enqueuer?: TaskEnqueuer;
 }
 
-function viewerOf(req: Request): BookingViewer {
+export function viewerOf(req: Request): BookingViewer {
   const { golfer, caddie, club } = authOf(req);
   return { golferId: golfer?.id ?? null, caddieId: caddie?.id ?? null, clubId: club?.id ?? null };
 }
 
-const bookingIdParams = z.object({ id: z.uuid() });
+export const bookingIdParams = z.object({ id: z.uuid() });
 
 /**
  * Booking requests (BE-17) and their transitions (BE-18), mounted at the root
@@ -85,9 +86,8 @@ export function bookingsRouter({ db, verifier, notifier, enqueuer }: BookingsDep
    * The role check comes first, so a caller with no profile of the acting
    * kind gets 403 without learning whether the booking exists.
    */
-  for (const action of bookingActions) {
-    const requireActor =
-      bookingTransitions[action].actor === 'caddie' ? requireCaddie : requireGolfer;
+  for (const action of responseActions) {
+    const requireActor = requireRole(...actorsOf(action));
     router.post(
       `/bookings/:id/${action}`,
       auth,

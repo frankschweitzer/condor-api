@@ -211,7 +211,7 @@ beforeEach(() => {
 describe('timeout transition', () => {
   it('is a system action: requested → declined', () => {
     expect(systemTransitions).toEqual({
-      timeout: { actor: 'system', from: ['requested'], to: 'declined' },
+      timeout: { actors: ['system'], from: ['requested'], to: 'declined' },
     });
   });
 

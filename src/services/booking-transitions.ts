@@ -1,6 +1,6 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lte, or, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { bookings } from '../db/schema/index.js';
+import { bookings, caddieAffiliations } from '../db/schema/index.js';
 import type { Booking } from '../db/zod.js';
 import { AppError, ForbiddenError } from '../http/errors.js';
 import type { Logger } from '../logger.js';
@@ -25,23 +25,35 @@ import {
 //
 // System actions (no person behind them) live in `systemTransitions` and run
 // as SYSTEM_ACTOR: BE-19's timeout (requested → declined once expires_at has
-// passed). Later tickets add check-in / complete / no_show rows.
+// passed). BE-21 added check_in / complete / no_show (routes in
+// routes/booking-lifecycle.ts); none of them starts from `requested`, so they
+// never compete with the timeout.
+//
+// Loop counts (BE-21): moving a booking to `completed` adds one to the
+// caddie's caddie_affiliations.loops_completed at that club, in the same
+// transaction as the UPDATE and only when that UPDATE actually changed the
+// row. The status change is the guard: a second completion (a retry, or the
+// sweep racing a user) finds the row no longer `checked_in`, updates nothing,
+// and so credits nothing. See creditCompletedLoops().
 
 type BookingStatus = Booking['status'];
 
-export type BookingAction = 'accept' | 'decline' | 'cancel';
+export type BookingAction = 'accept' | 'decline' | 'cancel' | 'check_in' | 'complete' | 'no_show';
 /** Actions the API takes on its own (never exposed as a route). */
 export type SystemAction = 'timeout';
 export type AnyBookingAction = BookingAction | SystemAction;
-export type BookingSide = 'golfer' | 'caddie';
+/** A party on a booking: its golfer, its caddie, or the club it is at. */
+export type BookingSide = 'golfer' | 'caddie' | 'club';
+/** Who may take a transition: a side of the booking, or the system. */
+export type TransitionActor = BookingSide | 'system';
 
 /** The actor for system actions: sees every booking, may only take system actions. */
 export const SYSTEM_ACTOR = Symbol('system');
 export type SystemActor = typeof SYSTEM_ACTOR;
 
 export interface BookingTransition {
-  /** The only side of the booking allowed to take this action. */
-  actor: BookingSide | 'system';
+  /** Who may take this action (any one of them). */
+  actors: readonly [TransitionActor, ...TransitionActor[]];
   /** Statuses the action may start from. Anything else is 409 `invalid_transition`. */
   from: readonly BookingStatus[];
   to: BookingStatus;
@@ -59,16 +71,45 @@ export interface BookingTransition {
  *   up to the tee time (409 `tee_time_passed` after). See the PR for this
  *   decision: the design doc's diagram only draws requested → cancelled.
  *
- * declined and cancelled leave caddieHoldingStatuses, so the caddie's time is
- * free again for the search and the bookings_no_caddie_overlap constraint.
+ * check_in (BE-21): the caddie, from `confirmed`, once check-in opens
+ *   (CHECK_IN_OPENS_MINUTES before the tee time; 409 `check_in_not_open`
+ *   before that).
+ * complete: the caddie or the golfer, from `checked_in`. Also done by the
+ *   sweep (autoCompleteBookings) once ends_at has passed. Credits one loop.
+ * no_show: the golfer or the club, from `confirmed` (the caddie never checked
+ *   in), only once the tee time has come (409 `tee_time_not_reached`).
+ *
+ * declined, cancelled, completed and no_show leave caddieHoldingStatuses, so
+ * the caddie's time is free again for the search and the
+ * bookings_no_caddie_overlap constraint.
  */
 export const bookingTransitions = {
-  accept: { actor: 'caddie', from: ['requested'], to: 'confirmed' },
-  decline: { actor: 'caddie', from: ['requested'], to: 'declined' },
-  cancel: { actor: 'golfer', from: ['requested', 'confirmed'], to: 'cancelled' },
+  accept: { actors: ['caddie'], from: ['requested'], to: 'confirmed' },
+  decline: { actors: ['caddie'], from: ['requested'], to: 'declined' },
+  cancel: { actors: ['golfer'], from: ['requested', 'confirmed'], to: 'cancelled' },
+  check_in: { actors: ['caddie'], from: ['confirmed'], to: 'checked_in' },
+  complete: { actors: ['caddie', 'golfer'], from: ['checked_in'], to: 'completed' },
+  no_show: { actors: ['golfer', 'club'], from: ['confirmed'], to: 'no_show' },
 } as const satisfies Record<BookingAction, BookingTransition>;
 
 export const bookingActions = Object.keys(bookingTransitions) as BookingAction[];
+/** Who may take `action` (non-empty, so it can feed requireRole()). */
+export const actorsOf = (action: BookingAction): readonly [BookingSide, ...BookingSide[]] =>
+  bookingTransitions[action].actors;
+/** The caddie's answer and the golfer's cancel (BE-18; routes/bookings.ts). */
+export const responseActions = ['accept', 'decline', 'cancel'] as const satisfies BookingAction[];
+/** Day-of-round actions (BE-21; routes/booking-lifecycle.ts). */
+export const lifecycleActions = [
+  'check_in',
+  'complete',
+  'no_show',
+] as const satisfies BookingAction[];
+
+/** How long before the tee time the caddie may check in. */
+export const CHECK_IN_OPENS_MINUTES = 60;
+const MINUTE_MS = 60_000;
+const checkInOpensAt = (teeTime: Date) =>
+  new Date(teeTime.getTime() - CHECK_IN_OPENS_MINUTES * MINUTE_MS);
 
 /**
  * timeout (BE-19): the caddie didn't answer within the club's response
@@ -78,7 +119,7 @@ export const bookingActions = Object.keys(bookingTransitions) as BookingAction[]
  *   `declined`, like a caddie's decline; the golfer gets the `expired` push.
  */
 export const systemTransitions = {
-  timeout: { actor: 'system', from: ['requested'], to: 'declined' },
+  timeout: { actors: ['system'], from: ['requested'], to: 'declined' },
 } as const satisfies Record<SystemAction, BookingTransition>;
 
 const allTransitions: Record<AnyBookingAction, BookingTransition> = {
@@ -116,7 +157,13 @@ function guardSql(action: AnyBookingAction, now: Date): SQL | undefined {
         eq(bookings.status, 'requested'),
         and(eq(bookings.status, 'confirmed'), gt(bookings.teeTime, now)),
       );
+    case 'check_in':
+      // tee_time - window <= now, i.e. tee_time <= now + window.
+      return lte(bookings.teeTime, new Date(now.getTime() + CHECK_IN_OPENS_MINUTES * MINUTE_MS));
+    case 'no_show':
+      return lte(bookings.teeTime, now);
     case 'decline':
+    case 'complete':
       return undefined;
   }
 }
@@ -143,6 +190,19 @@ function guardRefusal(action: AnyBookingAction, booking: Booking, now: Date): Ap
       },
     );
   }
+  if (action === 'check_in' && checkInOpensAt(booking.teeTime) > now) {
+    return new AppError(409, 'check_in_not_open', 'Check-in hasn’t opened for this booking yet', {
+      details: { action, opensAt: checkInOpensAt(booking.teeTime), teeTime: booking.teeTime },
+    });
+  }
+  if (action === 'no_show' && booking.teeTime > now) {
+    return new AppError(
+      409,
+      'tee_time_not_reached',
+      'A booking can’t be marked a no-show before its tee time',
+      { details: { action, teeTime: booking.teeTime } },
+    );
+  }
   return undefined;
 }
 
@@ -161,16 +221,20 @@ const pastTense: Record<AnyBookingAction, string> = {
   accept: 'accepted',
   decline: 'declined',
   cancel: 'cancelled',
+  check_in: 'checked in',
+  complete: 'completed',
+  no_show: 'marked a no-show',
   timeout: 'timed out',
 };
 
 type Actor = BookingViewer | SystemActor;
 
-function sideOf(viewer: Actor, booking: Booking): Set<BookingTransition['actor']> {
-  const sides = new Set<BookingTransition['actor']>();
+function sideOf(viewer: Actor, booking: Booking): Set<TransitionActor> {
+  const sides = new Set<TransitionActor>();
   if (viewer === SYSTEM_ACTOR) return sides.add('system');
   if (viewer.golferId && viewer.golferId === booking.golferId) sides.add('golfer');
   if (viewer.caddieId && viewer.caddieId === booking.caddieId) sides.add('caddie');
+  if (viewer.clubId && viewer.clubId === booking.clubId) sides.add('club');
   return sides;
 }
 
@@ -186,11 +250,13 @@ export interface TransitionResult {
 }
 
 /**
- * POST /bookings/{id}/accept · /decline · /cancel. Checks, in order:
+ * POST /bookings/{id}/accept · /decline · /cancel (BE-18) and /check-in ·
+ * /complete · /no-show (BE-21). Checks, in order:
  *   404 `booking_not_found` unless the viewer is on the booking (any side);
  *   403 `booking_action_forbidden` unless the viewer is the action's actor;
  *   409 `invalid_transition` from a status the table doesn't allow;
- *   409 `booking_expired` / `tee_time_passed` (time guards, see the table).
+ *   409 `booking_expired` / `tee_time_passed` / `check_in_not_open` /
+ *       `tee_time_not_reached` (time guards, see the table).
  * Then the conditional UPDATE; if a concurrent action got there first, 409
  * `invalid_transition` with the status it left.
  *
@@ -219,10 +285,11 @@ export async function transitionBooking(
   const rule = allTransitions[action];
   const before = await loadFor(db, viewer, bookingId);
 
-  if (!sideOf(viewer, before).has(rule.actor)) {
-    throw new ForbiddenError(`Only the booking’s ${rule.actor} can do that`, {
+  const sides = sideOf(viewer, before);
+  if (!rule.actors.some((a) => sides.has(a))) {
+    throw new ForbiddenError(`Only the booking’s ${rule.actors.join(' or ')} can do that`, {
       code: 'booking_action_forbidden',
-      details: { action, actor: rule.actor },
+      details: { action, actors: rule.actors },
     });
   }
   if (before.status === rule.to) return { booking: before, from: before.status, changed: false };
@@ -230,22 +297,31 @@ export async function transitionBooking(
   const refused = guardRefusal(action, before, now);
   if (refused) throw refused;
 
-  const [updated] = await db
-    .update(bookings)
-    .set({ status: rule.to })
-    .where(
-      and(
-        eq(bookings.id, bookingId),
-        inArray(bookings.status, [...rule.from]),
-        guardSql(action, now),
-      ),
-    )
-    .returning({ id: bookings.id });
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(bookings)
+      .set({ status: rule.to })
+      .where(
+        and(
+          eq(bookings.id, bookingId),
+          inArray(bookings.status, [...rule.from]),
+          guardSql(action, now),
+        ),
+      )
+      .returning({ id: bookings.id, caddieId: bookings.caddieId, clubId: bookings.clubId });
+    // Only a row this UPDATE moved is credited (see the header comment).
+    if (row && rule.to === 'completed') await creditCompletedLoops(tx, [row]);
+    return row;
+  });
 
   if (!updated) {
     // Lost a race: someone else moved the booking (or time ran out) between
     // the read and the write. Report what it is now.
     const current = await loadFor(db, viewer, bookingId);
+    // Someone else made the same change (say the sweep completed it while the
+    // caddie tapped "complete"): same outcome as a retry, 200 and no hooks.
+    if (current.status === rule.to)
+      return { booking: current, from: before.status, changed: false };
     throw (
       (rule.from.includes(current.status) && guardRefusal(action, current, now)) ||
       invalidTransition(action, current.status)
@@ -258,12 +334,39 @@ export async function transitionBooking(
   };
 }
 
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/**
+ * Add one to caddie_affiliations.loops_completed for each booking just moved
+ * to `completed`. Call only inside the transaction of the UPDATE that moved
+ * them, with exactly the rows it RETURNED: that UPDATE's
+ * `WHERE status = 'checked_in'` is what makes the count exactly-once.
+ */
+export async function creditCompletedLoops(
+  tx: Tx,
+  completed: readonly { caddieId: string; clubId: string }[],
+): Promise<void> {
+  const counts = new Map<string, { caddieId: string; clubId: string; n: number }>();
+  for (const { caddieId, clubId } of completed) {
+    const key = `${caddieId}:${clubId}`;
+    const c = counts.get(key) ?? { caddieId, clubId, n: 0 };
+    c.n += 1;
+    counts.set(key, c);
+  }
+  for (const { caddieId, clubId, n } of counts.values()) {
+    await tx
+      .update(caddieAffiliations)
+      .set({ loopsCompleted: sql`${caddieAffiliations.loopsCompleted} + ${n}` })
+      .where(and(eq(caddieAffiliations.caddieId, caddieId), eq(caddieAffiliations.clubId, clubId)));
+  }
+}
+
 /**
  * Side effects after a transition is committed. Must not throw into the
  * request (the change is already stored).
  *   BE-23: push to the other side: accept / decline → the golfer;
  *          cancel → the caddie; timeout → the golfer (`expired`). Best
- *          effort; see Notifier.
+ *          effort; see Notifier. check_in / complete / no_show send none.
  *   BE-19: the pending expiry Cloud Task is left in the queue (the runtime
  *          SA may only create tasks): when it fires, the timeout handler
  *          finds the booking no longer `requested` and returns 2xx.
@@ -288,11 +391,15 @@ export async function afterBookingTransition(
     },
     'booking transition',
   );
-  await notifier.bookingEvent(transitionEvent[action], booking.id, log);
+  const event = transitionEvent[action];
+  if (event) await notifier.bookingEvent(event, booking.id, log);
 }
 
-/** The notification each action sends (who gets it: bookingEventRecipient). */
-const transitionEvent: Record<AnyBookingAction, BookingEvent> = {
+/**
+ * The notification each action sends (who gets it: bookingEventRecipient).
+ * The day-of-round actions (BE-21) send none: both sides are at the course.
+ */
+const transitionEvent: Partial<Record<AnyBookingAction, BookingEvent>> = {
   accept: 'accepted',
   decline: 'declined',
   cancel: 'cancelled',
