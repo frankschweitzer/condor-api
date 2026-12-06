@@ -4,6 +4,8 @@ import type { Db } from '../db/client.js';
 import { bookings, caddieAffiliations, clubs } from '../db/schema/index.js';
 import type { Booking } from '../db/zod.js';
 import { AppError, NotFoundError } from '../http/errors.js';
+import { enqueueBookingExpiry } from '../jobs/booking-expiry.js';
+import type { TaskEnqueuer } from '../jobs/task-enqueuer.js';
 import type { Logger } from '../logger.js';
 import { noopNotifier, type Notifier } from '../notifications/notifier.js';
 import { reassignTransition } from './booking-transitions.js';
@@ -226,13 +228,14 @@ export async function reassignBooking(
  *          (their caddie changed) and the previous caddie (taken off the
  *          booking), best effort; see Notifier. A no-op retry (changed:
  *          false) never reaches this hook.
- *   BE-19: replace the expiry Cloud Task: delete the old one if `previous`
- *          was `requested`, enqueue one at booking.expiresAt.
+ *   BE-19: enqueue an expiry Cloud Task at the new booking.expiresAt. The
+ *          old task stays queued; it no-ops as `stale` when it fires.
  */
 export async function afterBookingReassigned(
   result: ReassignResult,
   log: Logger,
   notifier: Notifier = noopNotifier,
+  enqueuer?: TaskEnqueuer,
 ): Promise<void> {
   const { booking, previous } = result;
   log.info(
@@ -249,7 +252,10 @@ export async function afterBookingReassigned(
     },
     'booking reassigned',
   );
-  await notifier.bookingEvents(['assigned', 'reassigned', 'unassigned'], booking.id, log, {
-    previousCaddieId: previous.caddieId,
-  });
+  await Promise.all([
+    notifier.bookingEvents(['assigned', 'reassigned', 'unassigned'], booking.id, log, {
+      previousCaddieId: previous.caddieId,
+    }),
+    enqueuer && enqueueBookingExpiry(enqueuer, booking, log),
+  ]);
 }

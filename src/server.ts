@@ -2,8 +2,9 @@ import { createApp } from './app.js';
 import { createFirebaseAdmin } from './auth/admin.js';
 import { createGoogleOidcVerifier } from './auth/google-oidc.js';
 import { createFirebaseVerifier } from './auth/verifier.js';
-import { loadEnv, pushSenderKind } from './config/env.js';
+import { loadEnv, pushSenderKind, taskEnqueuerKind } from './config/env.js';
 import { createDb } from './db/client.js';
+import { createCloudTasksEnqueuer, memoryTaskEnqueuer } from './jobs/task-enqueuer.js';
 import { createLogger } from './logger.js';
 import { createNotifier } from './notifications/notifier.js';
 import { createFirebasePushSender, logPushSender } from './notifications/push.js';
@@ -21,6 +22,11 @@ const pushSender =
     ? createFirebasePushSender(firebase.projectId)
     : logPushSender(logger);
 const notifier = createNotifier({ db, sender: pushSender });
+// Expiry tasks (BE-19); loadEnv() checks cloud-tasks has JOBS_QUEUE and JOBS_OIDC_AUDIENCE.
+const enqueuer =
+  taskEnqueuerKind(env) === 'cloud-tasks'
+    ? createCloudTasksEnqueuer({ queue: env.JOBS_QUEUE!, baseUrl: env.JOBS_OIDC_AUDIENCE! })
+    : memoryTaskEnqueuer(logger);
 // Cloud Tasks / Scheduler endpoints (INFRA-7); loadEnv() checks both are set or neither.
 const jobs =
   env.JOBS_OIDC_AUDIENCE && env.JOBS_INVOKER_EMAIL
@@ -38,6 +44,7 @@ const app = createApp({
     verifier: createFirebaseVerifier(firebase),
     admin: createFirebaseAdmin(firebase),
     notifier,
+    enqueuer,
   },
 });
 

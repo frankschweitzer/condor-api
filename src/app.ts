@@ -3,10 +3,12 @@ import { createLogger, httpLogger, type Logger } from './logger.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import { affiliationsRouter } from './routes/affiliations.js';
 import { availabilityRouter } from './routes/availability.js';
+import { bookingExpiryJobsRouter } from './routes/booking-expiry-jobs.js';
 import { bookingsRouter } from './routes/bookings.js';
 import { caddiesRouter } from './routes/caddies.js';
 import { clubBookingsRouter } from './routes/club-bookings.js';
 import { deviceTokensRouter } from './routes/device-tokens.js';
+import type { TaskEnqueuer } from './jobs/task-enqueuer.js';
 import type { Notifier } from './notifications/notifier.js';
 import { clubsRouter } from './routes/clubs.js';
 import { healthRouter } from './routes/health.js';
@@ -27,6 +29,8 @@ export interface AppOptions {
   api?: InternalDeps & {
     /** Booking push notifications (BE-23). Omitted: bookings notify no one. */
     notifier?: Notifier;
+    /** Expiry Cloud Tasks for new requests (BE-19). Omitted: none (the sweep still expires). */
+    enqueuer?: TaskEnqueuer;
   };
   /**
    * OIDC check for the Cloud Tasks / Cloud Scheduler endpoints at
@@ -44,7 +48,8 @@ export function createApp({ logger, api, jobs }: AppOptions = {}) {
 
   app.use(healthRouter);
   // Before /internal: job calls carry a Google OIDC token, not a Firebase one.
-  if (jobs) app.use('/internal/jobs', jobsRouter(jobs));
+  if (jobs && api) app.use('/internal/jobs', bookingExpiryJobsRouter(jobs, api)); // before jobsRouter's 404
+  if (jobs) app.use('/internal/jobs', jobsRouter(jobs, api));
   if (api) app.use('/internal', internalRouter(api));
   if (api) app.use(affiliationsRouter(api)); // before /caddies and /clubs: they authenticate router-wide
   if (api) app.use(availabilityRouter(api)); // before /caddies, same reason

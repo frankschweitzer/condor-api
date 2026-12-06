@@ -1,8 +1,34 @@
 import { Router } from 'express';
+import type { Db } from '../db/client.js';
 import { NotFoundError } from '../http/errors.js';
+import { expireRequests } from '../jobs/sweep/expire-requests.js';
+import type { Logger } from '../logger.js';
 import { authenticateJobCaller, type JobAuthOptions } from '../middleware/job-auth.js';
+import type { Notifier } from '../notifications/notifier.js';
 
 export type JobsDeps = JobAuthOptions;
+
+/** What the sweep's steps need. Without it the sweep only logs (tests of the auth). */
+export interface SweepDeps {
+  db: Db;
+  notifier?: Notifier;
+}
+
+/** What each sweep step gets. */
+export interface SweepContext {
+  db: Db;
+  log: Logger;
+  notifier?: Notifier;
+  now: Date;
+}
+
+/**
+ * The sweep's steps, run in order on every sweep, each on its own: one
+ * failing doesn't skip the others. Add a step with one line here.
+ */
+const sweepSteps: Record<string, (ctx: SweepContext) => Promise<unknown>> = {
+  'expire-requests': expireRequests, // BE-19: decline expired requests a task missed
+};
 
 /**
  * Endpoints called by Cloud Tasks (queue `booking-jobs`) and Cloud Scheduler,
@@ -12,15 +38,16 @@ export type JobsDeps = JobAuthOptions;
  * Cloud Tasks retries on any non-2xx, so handlers must be idempotent and
  * return 2xx once the work is done (or is a no-op).
  */
-export function jobsRouter(deps: JobsDeps) {
+export function jobsRouter(deps: JobsDeps, sweep?: SweepDeps) {
   const router = Router();
   router.use(authenticateJobCaller(deps));
 
   /**
-   * Periodic sweep (Cloud Scheduler `condor-api-sweep`, every 15 min). For now
-   * it only logs; booking expiry and reminders (BE-19 / BE-21) go here.
+   * Periodic sweep (Cloud Scheduler `condor-api-sweep`, every 15 min): runs
+   * every step in sweepSteps. 204 when all succeed; 500 if any threw (every
+   * step is idempotent, so a retry is safe).
    */
-  router.post('/sweep', (req, res) => {
+  router.post('/sweep', async (req, res) => {
     req.log.info(
       {
         job: 'sweep',
@@ -31,7 +58,20 @@ export function jobsRouter(deps: JobsDeps) {
       },
       'job sweep: authenticated call',
     );
-    res.status(204).end();
+    let failed = 0;
+    if (sweep) {
+      const { db, notifier } = sweep;
+      const ctx: SweepContext = { db, notifier, log: req.log, now: new Date() };
+      for (const [step, run] of Object.entries(sweepSteps)) {
+        try {
+          await run(ctx);
+        } catch (err) {
+          failed++;
+          req.log.error({ err, step }, 'job sweep: step failed');
+        }
+      }
+    }
+    res.status(failed ? 500 : 204).end();
   });
 
   // Stop here: an unknown job path must not fall through to the operator

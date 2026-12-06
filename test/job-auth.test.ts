@@ -215,9 +215,18 @@ describe('existing /internal operator routes', () => {
   });
 
   it('job routes still work alongside them', async () => {
-    const res = await request(both)
+    // The fake db can't run the sweep's steps (500), but the call got past
+    // the OIDC check to the handler; expire-booking validates before any query.
+    const sweep = await request(both)
       .post('/internal/jobs/sweep')
       .set('Authorization', `Bearer ${sign({})}`);
-    expect(res.status).toBe(204);
+    expect(sweep.status).toBe(500);
+    const expire = await request(both)
+      .post('/internal/jobs/expire-booking')
+      .set('Authorization', `Bearer ${sign({})}`)
+      .send({});
+    expect(expire.status).toBe(400);
+    const noToken = await request(both).post('/internal/jobs/expire-booking').send({});
+    expect(noToken.status).toBe(401);
   });
 });

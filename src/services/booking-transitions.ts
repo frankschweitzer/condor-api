@@ -1,11 +1,17 @@
-import { and, eq, gt, inArray, isNull, or, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, lte, or, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { bookings } from '../db/schema/index.js';
 import type { Booking } from '../db/zod.js';
 import { AppError, ForbiddenError } from '../http/errors.js';
 import type { Logger } from '../logger.js';
 import { noopNotifier, type BookingEvent, type Notifier } from '../notifications/notifier.js';
-import { getBookingFor, type BookingView, type BookingViewer } from './bookings.js';
+import {
+  bookingNotFound,
+  getBookingFor,
+  selectViews,
+  type BookingView,
+  type BookingViewer,
+} from './bookings.js';
 
 // Caddie accept / decline and golfer cancel (BE-18).
 //
@@ -17,17 +23,25 @@ import { getBookingFor, type BookingView, type BookingViewer } from './bookings.
 // second one no longer matches its WHERE. The loser gets 409
 // `invalid_transition` naming the status the winner left behind.
 //
-// Later tickets add their own rows: BE-19 (timeout: requested → declined, by
-// the system), check-in / complete / no_show, and the club's reassign.
+// System actions (no person behind them) live in `systemTransitions` and run
+// as SYSTEM_ACTOR: BE-19's timeout (requested → declined once expires_at has
+// passed). Later tickets add check-in / complete / no_show rows.
 
 type BookingStatus = Booking['status'];
 
 export type BookingAction = 'accept' | 'decline' | 'cancel';
+/** Actions the API takes on its own (never exposed as a route). */
+export type SystemAction = 'timeout';
+export type AnyBookingAction = BookingAction | SystemAction;
 export type BookingSide = 'golfer' | 'caddie';
+
+/** The actor for system actions: sees every booking, may only take system actions. */
+export const SYSTEM_ACTOR = Symbol('system');
+export type SystemActor = typeof SYSTEM_ACTOR;
 
 export interface BookingTransition {
   /** The only side of the booking allowed to take this action. */
-  actor: BookingSide;
+  actor: BookingSide | 'system';
   /** Statuses the action may start from. Anything else is 409 `invalid_transition`. */
   from: readonly BookingStatus[];
   to: BookingStatus;
@@ -57,6 +71,22 @@ export const bookingTransitions = {
 export const bookingActions = Object.keys(bookingTransitions) as BookingAction[];
 
 /**
+ * timeout (BE-19): the caddie didn't answer within the club's response
+ *   window. Only from `requested`, and only once expires_at has passed
+ *   (409 `booking_not_expired` before). Run by the Cloud Task enqueued at
+ *   creation and by the sweep (src/jobs/booking-expiry.ts). Ends in
+ *   `declined`, like a caddie's decline; the golfer gets the `expired` push.
+ */
+export const systemTransitions = {
+  timeout: { actor: 'system', from: ['requested'], to: 'declined' },
+} as const satisfies Record<SystemAction, BookingTransition>;
+
+const allTransitions: Record<AnyBookingAction, BookingTransition> = {
+  ...bookingTransitions,
+  ...systemTransitions,
+};
+
+/**
  * The club's reassign (BE-20, POST /bookings/{id}/reassign): move the booking
  * to another caddie, who must accept it (so it goes back to `requested`).
  * Kept beside the table rather than in it because it takes a body (the new
@@ -75,8 +105,10 @@ export const reassignTransition = {
  * same UPDATE as the status (a request can't expire between check and write).
  * Undefined: no extra condition.
  */
-function guardSql(action: BookingAction, now: Date): SQL | undefined {
+function guardSql(action: AnyBookingAction, now: Date): SQL | undefined {
   switch (action) {
+    case 'timeout':
+      return and(isNotNull(bookings.expiresAt), lte(bookings.expiresAt, now));
     case 'accept':
       return or(isNull(bookings.expiresAt), gt(bookings.expiresAt, now));
     case 'cancel':
@@ -90,7 +122,12 @@ function guardSql(action: BookingAction, now: Date): SQL | undefined {
 }
 
 /** The same guard on a loaded booking, for a precise error before writing. */
-function guardRefusal(action: BookingAction, booking: Booking, now: Date): AppError | undefined {
+function guardRefusal(action: AnyBookingAction, booking: Booking, now: Date): AppError | undefined {
+  if (action === 'timeout' && (!booking.expiresAt || booking.expiresAt > now)) {
+    return new AppError(409, 'booking_not_expired', 'This request hasn’t expired yet', {
+      details: { action, expiresAt: booking.expiresAt },
+    });
+  }
   if (action === 'accept' && booking.expiresAt && booking.expiresAt <= now) {
     return new AppError(409, 'booking_expired', 'This request has expired and can’t be accepted', {
       details: { action, expiresAt: booking.expiresAt },
@@ -109,7 +146,7 @@ function guardRefusal(action: BookingAction, booking: Booking, now: Date): AppEr
   return undefined;
 }
 
-function invalidTransition(action: BookingAction, status: BookingStatus): AppError {
+function invalidTransition(action: AnyBookingAction, status: BookingStatus): AppError {
   return new AppError(
     409,
     'invalid_transition',
@@ -120,14 +157,18 @@ function invalidTransition(action: BookingAction, status: BookingStatus): AppErr
   );
 }
 
-const pastTense: Record<BookingAction, string> = {
+const pastTense: Record<AnyBookingAction, string> = {
   accept: 'accepted',
   decline: 'declined',
   cancel: 'cancelled',
+  timeout: 'timed out',
 };
 
-function sideOf(viewer: BookingViewer, booking: Booking): Set<BookingSide> {
-  const sides = new Set<BookingSide>();
+type Actor = BookingViewer | SystemActor;
+
+function sideOf(viewer: Actor, booking: Booking): Set<BookingTransition['actor']> {
+  const sides = new Set<BookingTransition['actor']>();
+  if (viewer === SYSTEM_ACTOR) return sides.add('system');
   if (viewer.golferId && viewer.golferId === booking.golferId) sides.add('golfer');
   if (viewer.caddieId && viewer.caddieId === booking.caddieId) sides.add('caddie');
   return sides;
@@ -156,15 +197,27 @@ export interface TransitionResult {
  * Repeating an action that already took effect (status is already `to`) is
  * a no-op 200 with `changed: false`, so clients can retry safely.
  */
+/** A booking as the actor sees it: through visibleTo() for people, any booking for the system. */
+async function loadFor(db: Db, viewer: Actor, bookingId: string): Promise<BookingView> {
+  if (viewer !== SYSTEM_ACTOR) return getBookingFor(db, viewer, bookingId);
+  const [view] = await selectViews(db, eq(bookings.id, bookingId));
+  if (!view) throw bookingNotFound();
+  return view;
+}
+
+/**
+ * System actions (timeout) pass SYSTEM_ACTOR as the viewer; a person can't
+ * take them (403) and the system can't take a person's action.
+ */
 export async function transitionBooking(
   db: Db,
-  viewer: BookingViewer,
+  viewer: Actor,
   bookingId: string,
-  action: BookingAction,
+  action: AnyBookingAction,
   now = new Date(),
 ): Promise<TransitionResult> {
-  const rule: BookingTransition = bookingTransitions[action];
-  const before = await getBookingFor(db, viewer, bookingId);
+  const rule = allTransitions[action];
+  const before = await loadFor(db, viewer, bookingId);
 
   if (!sideOf(viewer, before).has(rule.actor)) {
     throw new ForbiddenError(`Only the booking’s ${rule.actor} can do that`, {
@@ -192,14 +245,14 @@ export async function transitionBooking(
   if (!updated) {
     // Lost a race: someone else moved the booking (or time ran out) between
     // the read and the write. Report what it is now.
-    const current = await getBookingFor(db, viewer, bookingId);
+    const current = await loadFor(db, viewer, bookingId);
     throw (
       (rule.from.includes(current.status) && guardRefusal(action, current, now)) ||
       invalidTransition(action, current.status)
     );
   }
   return {
-    booking: await getBookingFor(db, viewer, bookingId),
+    booking: await loadFor(db, viewer, bookingId),
     from: before.status,
     changed: true,
   };
@@ -209,14 +262,15 @@ export async function transitionBooking(
  * Side effects after a transition is committed. Must not throw into the
  * request (the change is already stored).
  *   BE-23: push to the other side: accept / decline → the golfer;
- *          cancel → the caddie (best effort; see Notifier).
- *   BE-19: when `from` is `requested`, delete the pending expiry Cloud Task
- *          enqueued by afterBookingRequested() (the timeout handler must also
- *          no-op on anything not `requested`, since deletion can race).
+ *          cancel → the caddie; timeout → the golfer (`expired`). Best
+ *          effort; see Notifier.
+ *   BE-19: the pending expiry Cloud Task is left in the queue (the runtime
+ *          SA may only create tasks): when it fires, the timeout handler
+ *          finds the booking no longer `requested` and returns 2xx.
  */
 export async function afterBookingTransition(
   result: TransitionResult,
-  action: BookingAction,
+  action: AnyBookingAction,
   log: Logger,
   notifier: Notifier = noopNotifier,
 ): Promise<void> {
@@ -230,6 +284,7 @@ export async function afterBookingTransition(
       clubId: booking.clubId,
       caddieId: booking.caddieId,
       golferId: booking.golferId,
+      ...(action === 'timeout' ? { reason: 'timeout', expiresAt: booking.expiresAt } : {}),
     },
     'booking transition',
   );
@@ -237,8 +292,9 @@ export async function afterBookingTransition(
 }
 
 /** The notification each action sends (who gets it: bookingEventRecipient). */
-const transitionEvent: Record<BookingAction, BookingEvent> = {
+const transitionEvent: Record<AnyBookingAction, BookingEvent> = {
   accept: 'accepted',
   decline: 'declined',
   cancel: 'cancelled',
+  timeout: 'expired',
 };
