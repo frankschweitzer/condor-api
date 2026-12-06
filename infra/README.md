@@ -58,7 +58,7 @@ The bootstrap has been applied. Its state is in the bucket, like every other roo
 | Dev Cloud Tasks queue   | `projects/condor-dev-0fa3/locations/us-central1/queues/booking-jobs` (applied 2026-12-06)            |
 | Dev Scheduler job       | `condor-api-sweep`, `*/15 * * * *` UTC => `POST /internal/jobs/sweep` (applied 2026-12-06)           |
 | Dev jobs invoker SA     | `condor-jobs-invoker@condor-dev-0fa3.iam.gserviceaccount.com` (applied 2026-12-06)                   |
-| Dev web deployer SA     | `condor-web-deployer@condor-dev-0fa3.iam.gserviceaccount.com` (WEB-0, applied 2026-12-06)             |
+| Dev web deployer SA     | `condor-web-deployer@condor-dev-0fa3.iam.gserviceaccount.com` (WEB-0, applied 2026-12-06)            |
 
 ## Bootstrap
 
