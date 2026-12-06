@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireClub } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import type { TaskEnqueuer } from '../jobs/task-enqueuer.js';
 import type { Notifier } from '../notifications/notifier.js';
@@ -50,7 +50,7 @@ export function clubBookingsRouter({ db, verifier, notifier, enqueuer }: ClubBoo
     '/bookings/:id/reassign',
     auth,
     requireClub,
-    validate({ params: z.object({ id: z.uuid() }), body: reassignInput }),
+    validate({ params: idParams, body: reassignInput }),
     async (req, res) => {
       const result = await reassignBooking(db, profileOf(req, 'club').id, req.params.id, req.body);
       if (result.changed) await afterBookingReassigned(result, req.log, notifier, enqueuer);

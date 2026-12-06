@@ -19,7 +19,7 @@ export interface MeDeps {
   verifier: TokenVerifier;
 }
 
-const caddieParams = z.object({ caddieId: z.uuid() });
+export const caddieParams = z.object({ caddieId: z.uuid() });
 
 /**
  * The signed-in caller's own account: GET /me and the golfer profile under

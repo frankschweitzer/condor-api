@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, authOf, profileOf, requireCaddie } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import {
   createCaddieInput,
@@ -16,8 +16,6 @@ export interface CaddiesDeps {
   db: Db;
   verifier: TokenVerifier;
 }
-
-const caddieIdParams = z.object({ id: z.uuid() });
 
 /** Caddie profiles, mounted at /caddies. Every route needs a Firebase ID token. */
 export function caddiesRouter({ db, verifier }: CaddiesDeps) {
@@ -37,7 +35,7 @@ export function caddiesRouter({ db, verifier }: CaddiesDeps) {
   });
 
   /** Public profile shown to golfers: name, photo, bio, experience, rating. */
-  router.get('/:id', validate({ params: caddieIdParams }), async (req, res) => {
+  router.get('/:id', validate({ params: idParams }), async (req, res) => {
     res.json(await getPublicCaddie(db, req.params.id));
   });
 

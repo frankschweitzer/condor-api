@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireClub } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import { getClub, getPublicClub, updateClub, updateClubInput } from '../services/clubs.js';
 
@@ -33,7 +33,7 @@ export function clubsRouter({ db, verifier }: ClubsDeps) {
   });
 
   /** Public club info for golfers and caddies. */
-  router.get('/:id', validate({ params: z.object({ id: z.uuid() }) }), async (req, res) => {
+  router.get('/:id', validate({ params: idParams }), async (req, res) => {
     res.json(await getPublicClub(db, req.params.id));
   });
 

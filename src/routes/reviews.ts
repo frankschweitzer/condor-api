@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, authOf } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import {
   createReview,
@@ -15,8 +15,6 @@ export interface ReviewsDeps {
   db: Db;
   verifier: TokenVerifier;
 }
-
-const idParams = z.object({ id: z.uuid() });
 
 /**
  * Reviews (BE-22), mounted at the root before /caddies (whose GET /:id and

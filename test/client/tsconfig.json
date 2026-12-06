@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "noEmit": true, "noUnusedLocals": true },
+  "include": ["usage.ts", "schema.gen.d.ts"],
+  "exclude": []
+}

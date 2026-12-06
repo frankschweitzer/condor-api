@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireCaddie } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import {
   createAvailability,
@@ -20,8 +20,6 @@ export interface AvailabilityDeps {
   db: Db;
   verifier: TokenVerifier;
 }
-
-const idParams = z.object({ id: z.uuid() });
 
 /**
  * The caller's availability windows (BE-15), per club. Mounted at the app root

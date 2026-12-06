@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { z } from 'zod';
 import type { TokenVerifier } from '../auth/verifier.js';
 import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireClub, requireGolfer } from '../middleware/auth.js';
+import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
 import {
   createMembershipInput,
@@ -18,8 +18,6 @@ export interface MembershipsDeps {
   db: Db;
   verifier: TokenVerifier;
 }
-
-const idParams = z.object({ id: z.uuid() });
 
 /**
  * Golfer club memberships (BE-14), mounted at the root before /clubs.

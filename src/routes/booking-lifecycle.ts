@@ -11,7 +11,7 @@ import {
 import { bookingIdParams, viewerOf, type BookingsDeps } from './bookings.js';
 
 /** URL segment of each day-of-round action. */
-const paths: Record<(typeof lifecycleActions)[number], string> = {
+export const lifecyclePaths: Record<(typeof lifecycleActions)[number], string> = {
   check_in: 'check-in',
   complete: 'complete',
   no_show: 'no-show',
@@ -34,7 +34,7 @@ export function bookingLifecycleRouter({ db, verifier, notifier }: BookingsDeps)
 
   for (const action of lifecycleActions satisfies readonly BookingAction[]) {
     router.post(
-      `/bookings/:id/${paths[action]}`,
+      `/bookings/:id/${lifecyclePaths[action]}`,
       auth,
       requireRole(...actorsOf(action)),
       validate({ params: bookingIdParams }),

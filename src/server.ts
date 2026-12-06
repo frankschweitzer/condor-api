@@ -39,6 +39,7 @@ if (!jobs) logger.warn('JOBS_OIDC_AUDIENCE / JOBS_INVOKER_EMAIL unset: /internal
 const app = createApp({
   logger,
   jobs,
+  docsUi: env.NODE_ENV !== 'production',
   api: {
     db,
     verifier: createFirebaseVerifier(firebase),
