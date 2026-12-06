@@ -243,11 +243,11 @@ About 20% of the dev budget ($50). The instance bills while it runs, used or not
 
 ### Who owns the image
 
-Terraform owns the configuration; **deploys own the image**. Both resources `ignore_changes` their image, so a plan never rolls a deploy back. Terraform created them with Google's public placeholder `us-docker.pkg.dev/cloudrun/container/hello` because a service can't exist without an image. Change env, secrets, scaling or IAM in Terraform; change the image with gcloud (by hand now, CI on merge from INFRA-10).
+Terraform owns the configuration; **deploys own the image**. Both resources `ignore_changes` their image, so a plan never rolls a deploy back. Terraform created them with Google's public placeholder `us-docker.pkg.dev/cloudrun/container/hello` because a service can't exist without an image. Change env, secrets, scaling or IAM in Terraform; change the image with a deploy: the Deploy workflow on every merge to main (INFRA-10, below), or by hand with the steps under Deploy.
 
-### Deploy (first deploy and every one after)
+### Deploy by hand
 
-Build for `linux/amd64` (Cloud Run's platform; needed on Apple silicon), push, migrate, then roll the service:
+CI does this on every merge (see Continuous deployment); by hand only to redeploy or debug. Build for `linux/amd64` (Cloud Run's platform; needed on Apple silicon), push, migrate, then roll the service:
 
 ```bash
 IMG="$(terraform -chdir=infra/envs/dev output -raw api_image_repository):$(git rev-parse --short=12 HEAD)"
@@ -287,6 +287,37 @@ Cloud Run's front end reserves URL paths ending in `z` on `*.run.app` URLs, so `
 | **Total**                                                     | **< $1**    |
 
 With Cloud SQL, dev is about $11 of the $50 budget.
+
+## Continuous deployment (INFRA-10)
+
+`.github/workflows/deploy.yml` deploys every commit that passes CI on `main`. It starts on `workflow_run` when the CI workflow (both jobs) completes successfully for a push to `main` in this repository; PR runs, forks and failed or cancelled CI never deploy. It deploys the commit CI tested (`workflow_run.head_sha`). The steps live in `.github/workflows/deploy-env.yml` (one environment) and match "Deploy by hand":
+
+1. Authenticate with WIF as the deployer (`google-github-actions/auth`; no keys). Only the deploy job has `id-token: write`; CI stays `contents: read`.
+2. `docker build --platform linux/amd64` and push `us-central1-docker.pkg.dev/<project>/condor/condor-api:<full commit sha>`.
+3. `gcloud run jobs update condor-api-migrate --image …` then `gcloud run jobs execute … --wait`. A failed migration fails the run and the service is not touched.
+4. `gcloud run services update condor-api --image …` (only the image).
+5. Smoke check: `GET <status.url>/healthz/` must return 200 (retries for about a minute). Keep the trailing slash (see Health check URL).
+
+Concurrency: one deploy per environment (`deploy-dev`, `deploy-prod`), never cancelled midway. A newer merge waiting for the slot replaces an older one that hasn't started, so the newest commit wins.
+
+**Repo variables** (Settings → Secrets and variables → Actions → Variables; not secrets):
+
+| Variable           | Value                                                                           |
+| ------------------ | ------------------------------------------------------------------------------- |
+| `GCP_WIF_PROVIDER` | `terraform -chdir=infra/envs/dev output -raw github_workload_identity_provider` |
+| `GCP_DEPLOYER_SA`  | `terraform -chdir=infra/envs/dev output -raw deployer_service_account_email`    |
+
+Deployer permissions (checked for INFRA-10, `iam.tf` / `artifact_registry.tf`): `roles/run.developer` includes `run.jobs.update`, `run.jobs.run`, `run.executions.get`, `run.services.update`, `run.operations.get`; `roles/iam.serviceAccountUser` on `condor-api-run` only (deploy as the runtime account); `roles/artifactregistry.writer` on repo `condor` only. The WIF binding accepts `refs/heads/main` only, which `workflow_run` runs on.
+
+**Environments.** The dev job uses GitHub environment `dev` (created automatically on the first run, no protection) so deployments show in GitHub with the URL. The `prod` job uses environment `prod` and is **off until INFRA-8**: it runs only when the repo variable `PROD_DEPLOY_ENABLED` is `true`, so today it is skipped and never asks for approval. To switch it on with INFRA-8:
+
+1. Create the prod project's Cloud Run, Artifact Registry repo `condor`, deployer and WIF (copy `envs/dev`).
+2. Create environment `prod` with required reviewers (Settings → Environments → New environment → Required reviewers) and, optionally, restrict it to the `main` branch.
+3. Set repo variables `GCP_PROD_PROJECT`, `GCP_PROD_WIF_PROVIDER`, `GCP_PROD_DEPLOYER_SA`, `GCP_PROD_SERVICE_URL`, then `PROD_DEPLOY_ENABLED=true`.
+
+Prod then runs the same pipeline after dev succeeds, waiting for an approval. It rebuilds the image from the same commit into prod's own registry.
+
+**Rollback.** Migrations only move forward. To roll the service back, run `gcloud run services update-traffic condor-api --to-revisions <previous>=100 --project condor-dev-0fa3 --region us-central1`, or revert the commit on `main`.
 
 ## Checks
 

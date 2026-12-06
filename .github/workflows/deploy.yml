@@ -1,0 +1,68 @@
+# INFRA-10: deploy condor-api to Cloud Run after CI passes on main.
+#
+# Trigger: the "CI" workflow finished successfully for a push to main in this
+# repository. PR runs, forks and failed or cancelled CI never deploy. The
+# commit deployed is the one CI tested (workflow_run.head_sha), not whatever
+# main points at by the time this starts.
+#
+# Stages (each runs .github/workflows/deploy-env.yml):
+#   dev  - every merge, no approval.
+#   prod - after dev, behind the GitHub environment "prod" (required
+#          reviewers). Off until INFRA-8 creates the prod project: it runs only
+#          when the repo variable PROD_DEPLOY_ENABLED is "true". See
+#          infra/README.md (Continuous deployment).
+#
+# Auth: Workload Identity Federation as the deployer service account. No
+# service-account keys. Only the deploy jobs get id-token: write.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  dev:
+    name: Deploy dev
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      contents: read
+      id-token: write # WIF token for google-github-actions/auth
+    uses: ./.github/workflows/deploy-env.yml
+    with:
+      environment: dev
+      environment_url: https://condor-api-hpgw2rr6aq-uc.a.run.app
+      sha: ${{ github.event.workflow_run.head_sha }}
+      gcp_project: condor-dev-0fa3
+      region: us-central1
+      workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }} # terraform output github_workload_identity_provider
+      service_account: ${{ vars.GCP_DEPLOYER_SA }} # terraform output deployer_service_account_email
+
+  # Switches on with INFRA-8. Until then this job is skipped and never asks
+  # for an approval. To enable: create the prod project and its Cloud Run
+  # (INFRA-8), set the GCP_PROD_* variables and gcp_project/environment_url
+  # below, give the "prod" environment required reviewers, then set
+  # PROD_DEPLOY_ENABLED=true.
+  prod:
+    name: Deploy prod
+    needs: dev
+    if: vars.PROD_DEPLOY_ENABLED == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy-env.yml
+    with:
+      environment: prod
+      environment_url: ${{ vars.GCP_PROD_SERVICE_URL }}
+      sha: ${{ github.event.workflow_run.head_sha }}
+      gcp_project: ${{ vars.GCP_PROD_PROJECT }}
+      region: us-central1
+      workload_identity_provider: ${{ vars.GCP_PROD_WIF_PROVIDER }}
+      service_account: ${{ vars.GCP_PROD_DEPLOYER_SA }}

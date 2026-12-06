@@ -4,3 +4,4 @@ coverage
 .git
 .env
 *.md
+gha-creds-*.json
