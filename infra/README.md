@@ -51,7 +51,7 @@ The bootstrap has been applied. Its state is in the bucket, like every other roo
 | Dev runtime SA          | `condor-api-run@condor-dev-0fa3.iam.gserviceaccount.com` (applied)                                   |
 | Dev deployer SA         | `condor-deployer@condor-dev-0fa3.iam.gserviceaccount.com` (applied)                                  |
 | Dev GitHub WIF provider | `projects/329398967978/locations/global/workloadIdentityPools/github/providers/condor-api` (applied) |
-| Dev Cloud SQL           | `condor-dev-pg`, configured, not applied yet (INFRA-2)                                               |
+| Dev Cloud SQL           | `condor-dev-0fa3:us-central1:condor-dev-pg` (Postgres 17.11, db-f1-micro; applied, migrations run)   |
 
 ## Bootstrap
 
@@ -218,7 +218,7 @@ DATABASE_URL="postgres://condor:$(gcloud secrets versions access latest --secret
 
 ### Extensions
 
-`btree_gist` (bookings exclusion constraint) and `pgcrypto` are on Cloud SQL's supported-extensions list. Migration `migrations/0000_extensions.sql` runs `CREATE EXTENSION IF NOT EXISTS` for both. The `condor` user can do this: Cloud SQL built-in users have `cloudsqlsuperuser`, which may create supported extensions. Nothing is set in Terraform for it.
+`btree_gist` (bookings exclusion constraint) and `pgcrypto` are on Cloud SQL's supported-extensions list. Verified on dev at apply (2026-12-05): `npm run db:migrate` through the Auth Proxy applied all migrations, created `btree_gist` 1.7 and `pgcrypto` 1.3, and created the `bookings_no_caddie_overlap` exclusion constraint. Migration `migrations/0000_extensions.sql` runs `CREATE EXTENSION IF NOT EXISTS` for both. The `condor` user can do this: Cloud SQL built-in users have `cloudsqlsuperuser`, which may create supported extensions. Nothing is set in Terraform for it.
 
 ### Cost (us-central1 list prices)
 
