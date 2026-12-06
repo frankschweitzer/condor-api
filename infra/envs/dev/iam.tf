@@ -14,9 +14,12 @@ locals {
 
   # Secret Manager secrets the runtime account may read: key => secret_id.
   # Access is granted per secret, never project-wide. Add a secret here when
-  # Cloud Run needs it, e.g. INFRA-2's DB password:
-  #   db_password = google_secret_manager_secret.db_password.secret_id
-  runtime_secret_ids = {}
+  # Cloud Run needs it.
+  runtime_secret_ids = {
+    # DATABASE_URL (INFRA-2, cloudsql.tf). The bare password secret is for
+    # people via the Auth Proxy; Cloud Run doesn't need it.
+    database_url = module.cloud_sql.database_url_secret_id
+  }
 }
 
 # BE-23 sends push through FCM (firebase-admin messaging). Kept here rather

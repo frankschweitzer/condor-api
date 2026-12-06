@@ -13,13 +13,14 @@ infra/
   modules/
     project-apis/         # enables the APIs every Condor environment needs
     firebase-auth/        # Firebase, Firebase Auth (Identity Platform) config, web app
+    cloud-sql-postgres/   # Cloud SQL Postgres instance, app db + user, password in Secret Manager
 ```
 
-| Root module | State location                                    | Creates                                                                                                |
-| ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket |
-| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`) on the dev project      |
-| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                   |
+| Root module | State location                                    | Creates                                                                                                                               |
+| ----------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `bootstrap` | `gs://<state bucket>/bootstrap` (after migration) | Projects `condor-dev-<suffix>` and `condor-prod-<suffix>`, billing link, monthly budgets, state bucket                                |
+| `envs/dev`  | `gs://<state bucket>/envs/dev`                    | APIs, Firebase + Firebase Auth, service accounts + IAM + GitHub WIF (`iam.tf`), Cloud SQL Postgres (`cloudsql.tf`) on the dev project |
+| `envs/prod` | `gs://<state bucket>/envs/prod`                   | APIs, Firebase + Firebase Auth on the prod project (not applied yet)                                                                  |
 
 The state bucket lives in the prod project in `us-central1` (inside the Cloud Storage free tier) and has versioning on, uniform bucket-level access, public access prevention, and keeps the last 20 old versions of each state file.
 
@@ -50,6 +51,7 @@ The bootstrap has been applied. Its state is in the bucket, like every other roo
 | Dev runtime SA          | `condor-api-run@condor-dev-0fa3.iam.gserviceaccount.com` (applied)                                   |
 | Dev deployer SA         | `condor-deployer@condor-dev-0fa3.iam.gserviceaccount.com` (applied)                                  |
 | Dev GitHub WIF provider | `projects/329398967978/locations/global/workloadIdentityPools/github/providers/condor-api` (applied) |
+| Dev Cloud SQL           | `condor-dev-pg`, configured, not applied yet (INFRA-2)                                               |
 
 ## Bootstrap
 
@@ -164,7 +166,7 @@ No service-account keys exist anywhere: Cloud Run runs as the runtime account, a
 
 Not granted: `roles/logging.logWriter` / `roles/cloudtrace.agent`. Cloud Run ships stdout logs without them and the app emits no traces. Add them if a client library starts writing logs or traces directly.
 
-**Secrets.** To let Cloud Run read a secret, add it to `local.runtime_secret_ids` in `iam.tf` (e.g. `db_password = google_secret_manager_secret.db_password.secret_id` from INFRA-2). Firebase needs no secret: `firebase-admin` uses the runtime account's credentials, and the web config is public.
+**Secrets.** To let Cloud Run read a secret, add it to `local.runtime_secret_ids` in `iam.tf` (the runtime account reads INFRA-2's `condor-database-url`). Firebase needs no secret: `firebase-admin` uses the runtime account's credentials, and the web config is public.
 
 **GitHub Actions (WIF).** Pool `github`, provider `condor-api`. The provider accepts only tokens whose `repository` is `frankschweitzer/condor-api` **and** whose `repository_id` is `1458406037`; only workflows on `refs/heads/main` can impersonate the deployer. Use in a workflow (with `permissions: id-token: write`):
 
@@ -174,6 +176,61 @@ Not granted: `roles/logging.logWriter` / `roles/cloudtrace.agent`. Cloud Run shi
     workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }} # terraform output github_workload_identity_provider
     service_account: ${{ vars.GCP_DEPLOYER_SA }} # terraform output deployer_service_account_email
 ```
+
+## Cloud SQL (Postgres)
+
+`modules/cloud-sql-postgres`, called from `envs/dev/cloudsql.tf`, creates:
+
+- `google_sql_database_instance` `condor-dev-pg`: PostgreSQL 17 (same major as `docker-compose.yml`), Enterprise edition, `db-f1-micro` (shared core, no SLA), zonal, 10 GB SSD with autoresize capped at 50 GB.
+- Daily automated backups (7 kept, 08:00 UTC) and point-in-time recovery (7 days of logs).
+- Deletion protection twice: Terraform `deletion_protection` (plan/apply refuse to destroy) and the API's `deletion_protection_enabled` (console/gcloud can't delete). Turn both off on purpose to delete.
+- Database `condor` and built-in user `condor`. The password is a 32-character `random_password` (letters and digits, so it is URL-safe).
+- Secret Manager secrets `condor-db-password` (the password) and `condor-database-url` (full `DATABASE_URL` for Cloud Run: `postgresql://condor:<pw>@localhost/condor?host=/cloudsql/<connection name>`; node-postgres takes the socket directory from `host`). The Cloud Run runtime account can read `condor-database-url` (`local.runtime_secret_ids` in `iam.tf`).
+
+The password is also in Terraform state (like every `random_password`); the state bucket is private.
+
+### Connectivity
+
+Public IP with **no authorized networks** and `ssl_mode = ENCRYPTED_ONLY`, so nothing connects directly. Every connection goes through the Cloud SQL Auth Proxy / language connectors or Cloud Run's built-in Cloud SQL connection, which authenticate with IAM (`roles/cloudsql.client`) and fetch ephemeral certificates. No VPC, private services access, or serverless connector is needed, so there is no extra cost. Private IP can be added later if needed.
+
+The `cloudsql.iam_authentication` flag is on so IAM database users can be added later; the app uses the built-in `condor` user.
+
+For Cloud Run (INFRA-4): add the instance as the service's Cloud SQL connection (`terraform output -raw cloudsql_connection_name`), set env `DATABASE_URL` from secret `condor-database-url` and run as the runtime account `condor-api-run`, which already has `roles/cloudsql.client` and access to that secret (`iam.tf`).
+
+### Connecting from a dev machine
+
+Needs `roles/cloudsql.client` (Owner/Editor include it) and the [Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/postgres/sql-proxy) (`gcloud components install cloud-sql-proxy`).
+
+```bash
+CONN="$(terraform -chdir=infra/envs/dev output -raw cloudsql_connection_name)"
+cloud-sql-proxy --port 5433 "$CONN"            # leave running
+
+# in another shell (password never echoed):
+PGPASSWORD="$(gcloud secrets versions access latest --secret condor-db-password --project condor-dev-0fa3)" \
+  psql "host=127.0.0.1 port=5433 user=condor dbname=condor sslmode=disable"
+
+# run the app's migrations against dev:
+DATABASE_URL="postgres://condor:$(gcloud secrets versions access latest --secret condor-db-password --project condor-dev-0fa3)@127.0.0.1:5433/condor" \
+  npm run db:migrate
+```
+
+(`sslmode=disable` is correct here: the proxy encrypts the connection to Cloud SQL; the hop to 127.0.0.1 is local.)
+
+### Extensions
+
+`btree_gist` (bookings exclusion constraint) and `pgcrypto` are on Cloud SQL's supported-extensions list. Migration `migrations/0000_extensions.sql` runs `CREATE EXTENSION IF NOT EXISTS` for both. The `condor` user can do this: Cloud SQL built-in users have `cloudsqlsuperuser`, which may create supported extensions. Nothing is set in Terraform for it.
+
+### Cost (us-central1 list prices)
+
+| Item                                    | ~ per month |
+| --------------------------------------- | ----------- |
+| `db-f1-micro` (0.6 GB RAM, shared vCPU) | $7.70       |
+| 10 GB SSD                               | $1.70       |
+| Backups + PITR logs (small dev data)    | < $1        |
+| Secret Manager (2 versions, free tier)  | $0          |
+| **Total**                               | **~ $10**   |
+
+About 20% of the dev budget ($50). The instance bills while it runs, used or not; to pause, `gcloud sql instances patch condor-dev-pg --activation-policy=NEVER --project condor-dev-0fa3` (storage is still billed). `db-g1-small` would be ~$26/month; HA (`REGIONAL`) roughly doubles instance and storage cost.
 
 ## Checks
 
