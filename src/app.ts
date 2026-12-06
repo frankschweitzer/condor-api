@@ -4,6 +4,7 @@ import { errorHandler, notFound } from './middleware/errors.js';
 import { affiliationsRouter } from './routes/affiliations.js';
 import { availabilityRouter } from './routes/availability.js';
 import { bookingExpiryJobsRouter } from './routes/booking-expiry-jobs.js';
+import { bookingLifecycleRouter } from './routes/booking-lifecycle.js';
 import { bookingsRouter } from './routes/bookings.js';
 import { caddiesRouter } from './routes/caddies.js';
 import { clubBookingsRouter } from './routes/club-bookings.js';
@@ -55,6 +56,7 @@ export function createApp({ logger, api, jobs }: AppOptions = {}) {
   if (api) app.use(availabilityRouter(api)); // before /caddies, same reason
   if (api) app.use(bookingsRouter(api)); // before /caddies, same reason (GET /caddies/me/bookings)
   if (api) app.use(reviewsRouter(api)); // before /caddies, same reason (GET /caddies/:id/reviews)
+  if (api) app.use(bookingLifecycleRouter(api)); // check-in / complete / no-show (BE-21)
   if (api) app.use('/caddies', caddiesRouter(api));
   if (api) app.use(membershipsRouter(api)); // before /clubs: that router authenticates every path
   if (api) app.use(searchRouter(api)); // before /clubs, same reason

@@ -17,7 +17,7 @@ import {
   users,
 } from '../src/db/schema/index.js';
 import {
-  bookingActions,
+  responseActions,
   bookingTransitions,
   transitionBooking,
   type BookingAction,
@@ -141,7 +141,7 @@ const act = (token: string | null, id: string, action: BookingAction) => {
   return token ? r.auth(token, { type: 'bearer' }) : r;
 };
 const actorToken = (s: Scenario, action: BookingAction) =>
-  bookingTransitions[action].actor === 'caddie' ? s.caddie.token : s.golfer.token;
+  bookingTransitions[action].actors[0] === 'caddie' ? s.caddie.token : s.golfer.token;
 const statusOf = async (id: string) =>
   (await db().select().from(bookings).where(eq(bookings.id, id)))[0]!.status;
 const searchIds = async (s: Scenario) => {
@@ -167,9 +167,12 @@ afterAll(async () => {
 describe('allowed-transitions table', () => {
   it('matches the booking lifecycle', () => {
     expect(bookingTransitions).toEqual({
-      accept: { actor: 'caddie', from: ['requested'], to: 'confirmed' },
-      decline: { actor: 'caddie', from: ['requested'], to: 'declined' },
-      cancel: { actor: 'golfer', from: ['requested', 'confirmed'], to: 'cancelled' },
+      accept: { actors: ['caddie'], from: ['requested'], to: 'confirmed' },
+      decline: { actors: ['caddie'], from: ['requested'], to: 'declined' },
+      cancel: { actors: ['golfer'], from: ['requested', 'confirmed'], to: 'cancelled' },
+      check_in: { actors: ['caddie'], from: ['confirmed'], to: 'checked_in' },
+      complete: { actors: ['caddie', 'golfer'], from: ['checked_in'], to: 'completed' },
+      no_show: { actors: ['golfer', 'club'], from: ['confirmed'], to: 'no_show' },
     });
     // Every end state frees the caddie; accept keeps holding.
     expect(caddieHoldingStatuses).not.toContain('declined');
@@ -179,7 +182,7 @@ describe('allowed-transitions table', () => {
 });
 
 describe('every action from every status (as the right actor)', () => {
-  const cases = bookingActions.flatMap((action) =>
+  const cases = responseActions.flatMap((action) =>
     bookingStatus.enumValues.map((status) => [action, status] as const),
   );
 
@@ -232,7 +235,7 @@ describe('who may act', () => {
     expect(sameUser.status).toBe(403);
     expect(sameUser.body.error).toMatchObject({
       code: 'booking_action_forbidden',
-      details: { action, actor: 'caddie' },
+      details: { action, actors: ['caddie'] },
     });
 
     expect(await statusOf(b.id)).toBe('requested');
@@ -257,7 +260,7 @@ describe('who may act', () => {
     expect(sameUser.status).toBe(403);
     expect(sameUser.body.error).toMatchObject({
       code: 'booking_action_forbidden',
-      details: { action: 'cancel', actor: 'golfer' },
+      details: { action: 'cancel', actors: ['golfer'] },
     });
 
     expect(await statusOf(b.id)).toBe('requested');

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Db } from '../db/client.js';
 import { NotFoundError } from '../http/errors.js';
+import { autoCompleteBookings } from '../jobs/sweep/auto-complete.js';
 import { expireRequests } from '../jobs/sweep/expire-requests.js';
 import type { Logger } from '../logger.js';
 import { authenticateJobCaller, type JobAuthOptions } from '../middleware/job-auth.js';
@@ -28,6 +29,7 @@ export interface SweepContext {
  */
 const sweepSteps: Record<string, (ctx: SweepContext) => Promise<unknown>> = {
   'expire-requests': expireRequests, // BE-19: decline expired requests a task missed
+  'auto-complete': ({ db, log, now }) => autoCompleteBookings(db, log, now), // BE-21
 };
 
 /**
