@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AuthAdmin } from '../auth/admin.js';
 import type { Db } from '../db/client.js';
@@ -205,4 +205,106 @@ export async function updateClub(
   const [club] = await db.update(clubs).set(changes).where(eq(clubs.id, clubId)).returning();
   if (!club) throw new NotFoundError('Club not found', { code: 'club_not_found' });
   return club;
+}
+
+// ---- Club search (GET /clubs, BE-26) ----
+
+export const DEFAULT_CLUB_SEARCH_LIMIT = 20;
+export const MAX_CLUB_SEARCH_LIMIT = 50;
+
+/**
+ * Opaque keyset cursor: the sort key of the last club on the page. Clients
+ * pass back `page.nextCursor` unchanged; anything else is a 400.
+ */
+const cursorPayload = z.object({ n: z.string(), i: z.uuid() });
+type CursorPayload = z.output<typeof cursorPayload>;
+
+const encodeCursor = (c: CursorPayload) => Buffer.from(JSON.stringify(c)).toString('base64url');
+
+const clubCursor = z
+  .string()
+  .max(1024)
+  .transform((raw, ctx) => {
+    try {
+      return cursorPayload.parse(JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')));
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'Invalid cursor' });
+      return z.NEVER;
+    }
+  });
+
+/** `?query=&limit=&cursor=` for GET /clubs. */
+export const searchClubsQuery = z.object({
+  query: z
+    .string()
+    .trim()
+    .max(100)
+    .optional()
+    .describe('Case-insensitive match on the club name or address (city, state); omit to list all'),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_CLUB_SEARCH_LIMIT)
+    .default(DEFAULT_CLUB_SEARCH_LIMIT),
+  cursor: clubCursor.optional().describe('`page.nextCursor` from the previous page'),
+});
+export type SearchClubsQuery = z.output<typeof searchClubsQuery>;
+
+/** A club in search results: enough to show it in a list. No booking rules or login. */
+export type ClubSummary = Pick<Club, 'id' | 'name' | 'address' | 'zipcode' | 'logoUrl'>;
+
+export interface ClubSearchPage {
+  items: ClubSummary[];
+  page: { limit: number; nextCursor: string | null };
+}
+
+/** Escape LIKE wildcards so a query of `%` or `_` matches itself. */
+const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/**
+ * Clubs whose name or address contains `query` (case-insensitive), ordered by
+ * name (case-insensitive) then id, paged with a keyset cursor so pages never
+ * overlap or skip even as clubs are added.
+ */
+export async function searchClubs(db: Db, q: SearchClubsQuery): Promise<ClubSearchPage> {
+  const sortName = sql<string>`lower(${clubs.name})`;
+  const conditions = [];
+  if (q.query) {
+    const pattern = `%${likeEscape(q.query)}%`;
+    conditions.push(or(ilike(clubs.name, pattern), ilike(clubs.address, pattern)));
+  }
+  if (q.cursor) {
+    conditions.push(sql`(${sortName}, ${clubs.id}) > (${q.cursor.n}, ${q.cursor.i})`);
+  }
+  const rows = await db
+    .select({
+      id: clubs.id,
+      name: clubs.name,
+      address: clubs.address,
+      zipcode: clubs.zipcode,
+      logoUrl: clubs.logoUrl,
+      sortName,
+    })
+    .from(clubs)
+    .where(and(...conditions))
+    .orderBy(sortName, asc(clubs.id))
+    .limit(q.limit + 1);
+
+  const hasMore = rows.length > q.limit;
+  const page = hasMore ? rows.slice(0, q.limit) : rows;
+  const last = page.at(-1);
+  return {
+    items: page.map((r) => ({
+      id: r.id,
+      name: r.name,
+      address: r.address,
+      zipcode: r.zipcode,
+      logoUrl: r.logoUrl,
+    })),
+    page: {
+      limit: q.limit,
+      nextCursor: hasMore && last ? encodeCursor({ n: last.sortName, i: last.id }) : null,
+    },
+  };
 }
