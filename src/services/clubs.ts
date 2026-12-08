@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AuthAdmin } from '../auth/admin.js';
 import type { Db } from '../db/client.js';
@@ -7,6 +7,7 @@ import { isUniqueViolation } from '../db/errors.js';
 import { clubs, users } from '../db/schema/index.js';
 import { clubInsertSchema, clubUpdateSchema, serverOwned, type Club } from '../db/zod.js';
 import { ConflictError, NotFoundError } from '../http/errors.js';
+import { fetchLimit, pageQuery, toPage, type Page } from '../http/pagination.js';
 import type { Logger } from '../logger.js';
 
 /**
@@ -205,4 +206,45 @@ export async function updateClub(
   const [club] = await db.update(clubs).set(changes).where(eq(clubs.id, clubId)).returning();
   if (!club) throw new NotFoundError('Club not found', { code: 'club_not_found' });
   return club;
+}
+
+// ---- Club search (GET /clubs, BE-26) ----
+
+/** `?query=&limit=&offset=` for GET /clubs. */
+export const searchClubsQuery = pageQuery.extend({
+  query: z
+    .string()
+    .trim()
+    .max(100)
+    .optional()
+    .describe('Case-insensitive match on the club name or address (city, state); omit to list all'),
+});
+export type SearchClubsQuery = z.output<typeof searchClubsQuery>;
+
+/** A club in search results: enough to show it in a list. No booking rules or login. */
+export type ClubSummary = Pick<Club, 'id' | 'name' | 'address' | 'zipcode' | 'logoUrl'>;
+
+/** Escape LIKE wildcards so a query of `%` or `_` matches itself. */
+const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/**
+ * Clubs whose name or address contains `query` (case-insensitive), ordered by
+ * name (case-insensitive) then id.
+ */
+export async function searchClubs(db: Db, q: SearchClubsQuery): Promise<Page<ClubSummary>> {
+  const pattern = q.query ? `%${likeEscape(q.query)}%` : undefined;
+  const rows = await db
+    .select({
+      id: clubs.id,
+      name: clubs.name,
+      address: clubs.address,
+      zipcode: clubs.zipcode,
+      logoUrl: clubs.logoUrl,
+    })
+    .from(clubs)
+    .where(pattern ? or(ilike(clubs.name, pattern), ilike(clubs.address, pattern)) : undefined)
+    .orderBy(sql`lower(${clubs.name})`, asc(clubs.id))
+    .limit(fetchLimit(q))
+    .offset(q.offset);
+  return toPage(rows, q);
 }

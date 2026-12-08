@@ -23,7 +23,7 @@ import {
 import { createBookingInput, listBookingsQuery } from '../services/bookings.js';
 import { createCaddieInput, updateCaddieInput } from '../services/caddies.js';
 import { clubBookingsQuery, reassignInput } from '../services/club-bookings.js';
-import { createClubInput, updateClubInput } from '../services/clubs.js';
+import { createClubInput, searchClubsQuery, updateClubInput } from '../services/clubs.js';
 import { deviceTokenParams, registerDeviceTokenInput } from '../services/device-tokens.js';
 import { createGolferInput, updateGolferInput } from '../services/golfers.js';
 import {
@@ -357,6 +357,18 @@ const routes: Route[] = [
   },
 
   // ---- Clubs ----
+  {
+    method: 'get',
+    path: '/clubs',
+    tag: 'Clubs',
+    summary: 'Search clubs by name or address',
+    description:
+      'Any signed-in user. Case-insensitive substring match on the club name or address ' +
+      '(which holds the city and state), ordered by name.',
+    query: searchClubsQuery,
+    ok: [{ status: 200, description: 'A page of clubs', schema: r.clubSummaryPage }],
+    errors: [400, 401],
+  },
   {
     method: 'get',
     path: '/clubs/me',

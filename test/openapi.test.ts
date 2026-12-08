@@ -58,7 +58,9 @@ function walk(stack: Layer[], prefix: string, out: MountedRoute[]) {
       const schemas: Schemas = {};
       for (const l of layer.route.stack) Object.assign(schemas, validated.get(l.handle));
       for (const method of Object.keys(layer.route.methods)) {
-        const path = toOpenApiPath(prefix + layer.route.path);
+        // A router's '/' under a mount (e.g. GET /clubs) serves the mount path itself.
+        const full = layer.route.path === '/' && prefix ? prefix : prefix + layer.route.path;
+        const path = toOpenApiPath(full);
         out.push({ key: `${method.toUpperCase()} ${path}`, schemas });
       }
     } else if (layer.handle.stack) {

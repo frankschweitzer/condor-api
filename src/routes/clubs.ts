@@ -4,7 +4,14 @@ import type { Db } from '../db/client.js';
 import { authenticate, profileOf, requireClub } from '../middleware/auth.js';
 import { idParams } from '../http/params.js';
 import { validate } from '../middleware/validate.js';
-import { getClub, getPublicClub, updateClub, updateClubInput } from '../services/clubs.js';
+import {
+  getClub,
+  getPublicClub,
+  searchClubs,
+  searchClubsQuery,
+  updateClub,
+  updateClubInput,
+} from '../services/clubs.js';
 
 export interface ClubsDeps {
   db: Db;
@@ -13,12 +20,17 @@ export interface ClubsDeps {
 
 /**
  * Club endpoints, mounted at /clubs. Every route needs a Firebase ID token.
- * `/clubs/me…` is for the club's own login; `/clubs/:id` is for any signed-in
- * golfer or caddie.
+ * `/clubs/me…` is for the club's own login; `/clubs` (search) and `/clubs/:id`
+ * are for any signed-in user.
  */
 export function clubsRouter({ db, verifier }: ClubsDeps) {
   const router = Router();
   router.use(authenticate({ verifier, db }));
+
+  /** Find clubs by name or address (city/state), for golfers and caddies to join. */
+  router.get('/', validate({ query: searchClubsQuery }), async (req, res) => {
+    res.json(await searchClubs(db, req.query));
+  });
 
   /** The caller's club: profile and booking rules. */
   router.get('/me', requireClub, async (req, res) => {
