@@ -364,9 +364,9 @@ const routes: Route[] = [
     summary: 'Search clubs by name or address',
     description:
       'Any signed-in user. Case-insensitive substring match on the club name or address ' +
-      '(which holds the city and state), ordered by name. Paged with an opaque cursor.',
+      '(which holds the city and state), ordered by name.',
     query: searchClubsQuery,
-    ok: [{ status: 200, description: 'A page of clubs', schema: r.clubSearchPage }],
+    ok: [{ status: 200, description: 'A page of clubs', schema: r.clubSummaryPage }],
     errors: [400, 401],
   },
   {

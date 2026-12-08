@@ -18,7 +18,7 @@ import type { AvailabilityView, OccurrenceView } from '../services/availability.
 import type { BookingView } from '../services/bookings.js';
 import type { PublicCaddie } from '../services/caddies.js';
 import type { ClubDay } from '../services/club-bookings.js';
-import type { ClubSearchPage, CreatedClub, PublicClub } from '../services/clubs.js';
+import type { ClubSummary, CreatedClub, PublicClub } from '../services/clubs.js';
 import type { DeviceTokenView } from '../services/device-tokens.js';
 import type { GolferView } from '../services/golfers.js';
 import type { HealthStatus } from '../services/health.js';
@@ -123,18 +123,7 @@ export const clubSummary = clubSelectSchema
   .pick({ id: true, name: true, address: true, zipcode: true, logoUrl: true })
   .meta({ id: 'ClubSummary' });
 
-export const clubSearchPage = z
-  .object({
-    items: z.array(clubSummary),
-    page: z.object({
-      limit: z.number().int(),
-      nextCursor: z
-        .string()
-        .nullable()
-        .describe('Pass as `cursor` for the next page; null on the last'),
-    }),
-  })
-  .meta({ id: 'ClubSearchPage' });
+export const clubSummaryPage = pageOf(clubSummary).meta({ id: 'ClubSummaryPage' });
 
 export const createdClub = z
   .object({
@@ -359,7 +348,7 @@ pinned<Check<typeof healthResponse, HealthStatus>>();
 pinned<Check<typeof golfer, GolferView>>();
 pinned<Check<typeof publicCaddie, PublicCaddie>>();
 pinned<Check<typeof publicClub, PublicClub>>();
-pinned<Check<typeof clubSearchPage, ClubSearchPage>>();
+pinned<Check<typeof clubSummaryPage, Page<ClubSummary>>>();
 pinned<Check<typeof createdClub, CreatedClub>>();
 pinned<Check<typeof meResponse, MeResponse>>();
 pinned<Check<typeof deviceToken, DeviceTokenView>>();

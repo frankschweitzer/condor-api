@@ -78,7 +78,7 @@ describe('GET /clubs', () => {
       'Pine Valley Golf Club',
       'Shinnecock Hills',
     ]);
-    expect(res.body.page).toEqual({ limit: 20, nextCursor: null });
+    expect(res.body.page).toEqual({ limit: 20, offset: 0, nextOffset: null });
   });
 
   it('returns only public summary fields', async () => {
@@ -118,21 +118,21 @@ describe('GET /clubs', () => {
 
   it('returns an empty page when nothing matches', async () => {
     const res = await search({ query: 'nowhere' });
-    expect(res.body).toEqual({ items: [], page: { limit: 20, nextCursor: null } });
+    expect(res.body).toEqual({ items: [], page: { limit: 20, offset: 0, nextOffset: null } });
   });
 
-  it('pages with a cursor, without overlap or gaps', async () => {
+  it('pages with limit and offset, without overlap or gaps', async () => {
     const seen: string[] = [];
-    let cursor: string | null = null;
+    let offset: number | null = 0;
     let pages = 0;
-    do {
-      const res = await search(cursor ? { limit: 2, cursor } : { limit: 2 });
+    while (offset !== null) {
+      const res = await search({ limit: 2, offset });
       expect(res.status).toBe(200);
-      expect(res.body.items.length).toBeLessThanOrEqual(2);
+      expect(res.body.page).toMatchObject({ limit: 2, offset });
       seen.push(...names(res));
-      cursor = res.body.page.nextCursor;
+      offset = res.body.page.nextOffset;
       pages++;
-    } while (cursor);
+    }
     expect(pages).toBe(3);
     expect(seen).toEqual(names(await search({})));
   });
@@ -140,24 +140,24 @@ describe('GET /clubs', () => {
   it('keeps the query across pages', async () => {
     const first = await search({ query: 'club', limit: 1 });
     expect(names(first)).toEqual(['Augusta Country Club']);
-    const second = await search({ query: 'club', limit: 1, cursor: first.body.page.nextCursor });
+    expect(first.body.page.nextOffset).toBe(1);
+    const second = await search({ query: 'club', limit: 1, offset: 1 });
     expect(names(second)).toEqual(['Merion Golf Club']);
   });
 
-  it('400 for a bad limit or cursor', async () => {
+  it('400 for a bad limit or offset', async () => {
     const bad: Record<string, string | number>[] = [
       { limit: 0 },
-      { limit: 51 },
+      { limit: 101 },
       { limit: 'x' },
-      { cursor: 'not-a-cursor' },
+      { offset: -1 },
+      { offset: 10_001 },
     ];
     for (const q of bad) {
       const res = await search(q);
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('validation_failed');
     }
-    const forged = Buffer.from(JSON.stringify({ n: 'a', i: 'nope' })).toString('base64url');
-    expect((await search({ cursor: forged })).status).toBe(400);
   });
 
   it('does not shadow /clubs/me or /clubs/:id', async () => {
