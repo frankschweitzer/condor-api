@@ -13,6 +13,7 @@ import {
 import { NotFoundError, UnprocessableError } from '../http/errors.js';
 import { pageQuery, toPage, type Page } from '../http/pagination.js';
 import { caddiesWithWindowCovering } from './availability.js';
+import { withAgeOnly } from './caddies.js';
 import { assertActiveMember } from './memberships.js';
 import { fromLocalParts, toLocalParts } from './recurrence.js';
 
@@ -166,6 +167,10 @@ export interface AvailableCaddie {
   level: string | null;
   ratingAvg: number;
   ratingCount: number;
+  /** Whole years; null without a birth date. Golfers never get the date itself. */
+  age: number | null;
+  handicap: number | null;
+  trainedAt: string | null;
   /** caddie_affiliations.loops_completed at this club. */
   loopsAtClub: number;
   suggestedRateCents: number | null;
@@ -248,6 +253,9 @@ async function availableAtClub(
       level: caddieAffiliations.level,
       ratingAvg: caddies.ratingAvg,
       ratingCount: caddies.ratingCount,
+      birthDate: caddies.birthDate,
+      handicap: caddies.handicap,
+      trainedAt: caddies.trainedAt,
       loopsAtClub: caddieAffiliations.loopsCompleted,
       suggestedRateCents: caddieAffiliations.suggestedRateCents,
       favorite: sql<boolean>`${favorite}`.as('favorite'),
@@ -294,7 +302,8 @@ async function availableAtClub(
     roundEndsAt(teeTime, club.defaultRoundMinutes),
     candidates.map((c) => c.id),
   );
-  return candidates.filter((c) => covered.has(c.id));
+  // Golfers see the age, never the birth date (BE-27).
+  return candidates.filter((c) => covered.has(c.id)).map(withAgeOnly);
 }
 
 /**

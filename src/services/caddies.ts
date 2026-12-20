@@ -3,22 +3,30 @@ import { z } from 'zod';
 import type { Db } from '../db/client.js';
 import { isUniqueViolation } from '../db/errors.js';
 import { caddies } from '../db/schema/index.js';
-import { caddieInsertSchema, caddieUpdateSchema, type Caddie } from '../db/zod.js';
+import { ageOn, caddieInsertSchema, caddieUpdateSchema, type Caddie } from '../db/zod.js';
 import { ConflictError, NotFoundError } from '../http/errors.js';
 
 /**
  * The columns a caddie edits on their own profile. Everything else is
- * server-owned: id, user_id, timestamps, status (clubs/Condor manage it) and
- * rating_avg / rating_count (denormalized from reviews, BE-22). The schemas
+ * server-owned: id, user_id, timestamps, status (clubs/Condor manage it),
+ * rating_avg / rating_count (denormalized from reviews, BE-22) and trained_at
+ * (set by Condor operators when they verify a caddie, BE-27). The schemas
  * are strict, so a body that tries to set any of those is a 400, not silently
  * ignored. Contact info (email, phone) lives on `users`, not here.
  */
-const editable = { name: true, photoUrl: true, bio: true, yearsExperience: true } as const;
+const editable = {
+  name: true,
+  photoUrl: true,
+  bio: true,
+  yearsExperience: true,
+  birthDate: true,
+  handicap: true,
+} as const;
 
 /** Body of POST /caddies/me. `name` is required; the rest are optional. */
 export const createCaddieInput = caddieInsertSchema.pick(editable).strict();
 
-/** Body of PATCH /caddies/me. Any subset of the editable fields; null clears photoUrl/bio. */
+/** Body of PATCH /caddies/me. Any subset of the editable fields; null clears the nullable ones. */
 export const updateCaddieInput = caddieUpdateSchema
   .pick(editable)
   .strict()
@@ -29,7 +37,30 @@ export const updateCaddieInput = caddieUpdateSchema
 export type CreateCaddieInput = z.output<typeof createCaddieInput>;
 export type UpdateCaddieInput = z.output<typeof updateCaddieInput>;
 
-/** What golfers see on GET /caddies/{id}. */
+/** Body of PATCH /internal/caddies/{id}: operators only. null clears it. */
+export const operatorUpdateCaddieInput = z
+  .object({ trainedAt: caddieUpdateSchema.shape.trainedAt.unwrap() })
+  .strict();
+export type OperatorUpdateCaddieInput = z.output<typeof operatorUpdateCaddieInput>;
+
+// ---- Who sees what (BE-27) ----
+// birth_date is seen only by the caddie themself, Condor operators, and club
+// admins of clubs the caddie applied to or is on the roster of. Everyone else
+// (golfers, booking views, search) gets `age` computed from it, never the date.
+
+/** Whole years old today, or null without a birth date. */
+export function caddieAge(birthDate: string | null, today = new Date()): number | null {
+  return birthDate === null ? null : ageOn(birthDate, today);
+}
+
+/** The caddie's own profile (and what operators see): every column, plus age. */
+export type OwnCaddie = Caddie & { age: number | null };
+
+export function toOwnCaddie(c: Caddie): OwnCaddie {
+  return { ...c, age: caddieAge(c.birthDate) };
+}
+
+/** What golfers see on GET /caddies/{id}. No birthDate. */
 export interface PublicCaddie {
   id: string;
   name: string;
@@ -38,6 +69,9 @@ export interface PublicCaddie {
   yearsExperience: number;
   ratingAvg: number;
   ratingCount: number;
+  age: number | null;
+  handicap: number | null;
+  trainedAt: string | null;
 }
 
 export function toPublicCaddie(c: Caddie): PublicCaddie {
@@ -49,7 +83,18 @@ export function toPublicCaddie(c: Caddie): PublicCaddie {
     yearsExperience: c.yearsExperience,
     ratingAvg: c.ratingAvg,
     ratingCount: c.ratingCount,
+    age: caddieAge(c.birthDate),
+    handicap: c.handicap,
+    trainedAt: c.trainedAt,
   };
+}
+
+/** Replace a selected birthDate with the age it gives, for golfer-facing views. */
+export function withAgeOnly<T extends { birthDate: string | null }>(
+  row: T,
+): Omit<T, 'birthDate'> & { age: number | null } {
+  const { birthDate, ...rest } = row;
+  return { ...rest, age: caddieAge(birthDate) };
 }
 
 const profileExists = (cause?: unknown) =>
@@ -83,7 +128,7 @@ export async function createCaddieProfile(
 export async function updateCaddieProfile(
   db: Db,
   caddieId: string,
-  input: UpdateCaddieInput,
+  input: UpdateCaddieInput | OperatorUpdateCaddieInput,
 ): Promise<Caddie> {
   const [updated] = await db.update(caddies).set(input).where(eq(caddies.id, caddieId)).returning();
   if (!updated) throw new NotFoundError('Caddie profile not found', { code: 'caddie_not_found' });

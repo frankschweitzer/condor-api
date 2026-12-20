@@ -1,6 +1,7 @@
 import type { Db } from '../db/client.js';
 import type { Caddie, Club, User } from '../db/zod.js';
 import type { AuthContext, Role } from '../middleware/auth.js';
+import { toOwnCaddie, type OwnCaddie } from './caddies.js';
 import { golferView, type GolferView } from './golfers.js';
 
 /**
@@ -20,11 +21,11 @@ export interface MeResponse {
   club: ClubView | null;
 }
 
-// Caddie and club profiles are returned as stored for now. BE-11 / BE-12 can
-// replace these with richer views without touching the rest of /me.
-export type CaddieView = Caddie;
+// The caddie's own profile: as stored plus age (BE-27). The club profile is
+// returned as stored.
+export type CaddieView = OwnCaddie;
 export type ClubView = Club;
-const caddieView = async (_db: Db, caddie: Caddie): Promise<CaddieView> => caddie;
+const caddieView = async (_db: Db, caddie: Caddie): Promise<CaddieView> => toOwnCaddie(caddie);
 const clubView = async (_db: Db, club: Club): Promise<ClubView> => club;
 
 export async function buildMe(db: Db, auth: AuthContext): Promise<MeResponse> {

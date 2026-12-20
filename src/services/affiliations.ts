@@ -5,6 +5,7 @@ import { caddieAffiliations, caddies, clubs } from '../db/schema/index.js';
 import { caddieAffiliationUpdateSchema, type CaddieAffiliation } from '../db/zod.js';
 import { ConflictError, NotFoundError } from '../http/errors.js';
 import { fetchLimit, pageQuery, toPage, type Page } from '../http/pagination.js';
+import { caddieAge } from './caddies.js';
 
 /**
  * Caddie ↔ club roster (BE-13).
@@ -99,6 +100,14 @@ export interface ClubAffiliationView extends AffiliationFields {
     ratingAvg: number;
     ratingCount: number;
     status: 'active' | 'inactive' | 'suspended';
+    /**
+     * Club admins see the birth date of caddies who applied to or are on the
+     * club's roster (BE-27); null once the club removed them.
+     */
+    birthDate: string | null;
+    age: number | null;
+    handicap: number | null;
+    trainedAt: string | null;
   };
 }
 
@@ -130,8 +139,25 @@ const clubViewColumns = {
     ratingAvg: caddies.ratingAvg,
     ratingCount: caddies.ratingCount,
     status: caddies.status,
+    birthDate: caddies.birthDate,
+    handicap: caddies.handicap,
+    trainedAt: caddies.trainedAt,
   },
 };
+
+type ClubViewRow = Awaited<ReturnType<typeof clubViewQuery>>[number];
+
+function toClubView(row: ClubViewRow): ClubAffiliationView {
+  const { birthDate, ...caddie } = row.caddie;
+  return {
+    ...row,
+    caddie: {
+      ...caddie,
+      birthDate: row.status === 'removed' ? null : birthDate,
+      age: caddieAge(birthDate),
+    },
+  };
+}
 
 const notFound = () =>
   new NotFoundError('Affiliation not found', { code: 'affiliation_not_found' });
@@ -161,7 +187,7 @@ async function caddieView(db: Db, affiliationId: string): Promise<CaddieAffiliat
 async function clubView(db: Db, affiliationId: string): Promise<ClubAffiliationView> {
   const [row] = await clubViewQuery(db, eq(caddieAffiliations.id, affiliationId));
   if (!row) throw notFound();
-  return row;
+  return toClubView(row);
 }
 
 // ---- Caddie side ----
@@ -297,7 +323,7 @@ export async function listClubAffiliations(
     .orderBy(asc(caddieAffiliations.createdAt), asc(caddieAffiliations.id))
     .limit(fetchLimit(q))
     .offset(q.offset);
-  return toPage(rows, q);
+  return toPage(rows.map(toClubView), q);
 }
 
 /** Statuses a club may move a row *from* to reach each target status. */

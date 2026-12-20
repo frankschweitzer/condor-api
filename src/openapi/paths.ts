@@ -21,7 +21,11 @@ import {
   type BookingAction,
 } from '../services/booking-transitions.js';
 import { createBookingInput, listBookingsQuery } from '../services/bookings.js';
-import { createCaddieInput, updateCaddieInput } from '../services/caddies.js';
+import {
+  createCaddieInput,
+  operatorUpdateCaddieInput,
+  updateCaddieInput,
+} from '../services/caddies.js';
 import { clubBookingsQuery, reassignInput } from '../services/club-bookings.js';
 import { createClubInput, searchClubsQuery, updateClubInput } from '../services/clubs.js';
 import { deviceTokenParams, registerDeviceTokenInput } from '../services/device-tokens.js';
@@ -546,6 +550,19 @@ const routes: Route[] = [
     body: createClubInput,
     ok: [{ status: 201, description: 'The club and its login', schema: r.createdClub }],
     errors: [400, 401, 403, 409],
+  },
+  {
+    method: 'patch',
+    path: '/internal/caddies/:id',
+    tag: INTERNAL_TAG,
+    summary: 'Operator: set or clear (null) where a caddie was trained',
+    description:
+      'Needs a Firebase ID token with the custom claim `role: operator`. Part of Condor’s ' +
+      'caddie verification; caddies and clubs cannot set `trainedAt`.',
+    params: idParams,
+    body: operatorUpdateCaddieInput,
+    ok: [{ status: 200, description: 'The caddie’s full profile', schema: r.caddie }],
+    errors: [400, 401, 403, 404],
   },
   {
     method: 'post',

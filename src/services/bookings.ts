@@ -16,6 +16,7 @@ import {
 } from '../db/schema/index.js';
 import { bookingInsertSchema, type Booking } from '../db/zod.js';
 import { AppError, NotFoundError, UnprocessableError } from '../http/errors.js';
+import { withAgeOnly } from './caddies.js';
 import { fetchLimit, pageQuery, toPage, type Page } from '../http/pagination.js';
 import { assertActiveMember } from './memberships.js';
 import { checkCaddieAvailability, holdEndsAt, type UnavailableReason } from './search.js';
@@ -63,7 +64,15 @@ export type ListBookingsQuery = z.output<typeof listBookingsQuery>;
 /** A booking with who and where: what every reader of a booking sees. */
 export type BookingView = Booking & {
   club: { id: string; name: string; timezone: string; logoUrl: string | null };
-  caddie: { id: string; name: string; photoUrl: string | null };
+  /** Public caddie fields: age, never the birth date (BE-27). */
+  caddie: {
+    id: string;
+    name: string;
+    photoUrl: string | null;
+    age: number | null;
+    handicap: number | null;
+    trainedAt: string | null;
+  };
   golfer: { id: string; name: string; photoUrl: string | null };
 };
 
@@ -83,6 +92,9 @@ export async function selectViews(
         id: bookingCaddie.id,
         name: bookingCaddie.name,
         photoUrl: bookingCaddie.photoUrl,
+        birthDate: bookingCaddie.birthDate,
+        handicap: bookingCaddie.handicap,
+        trainedAt: bookingCaddie.trainedAt,
       },
       golfer: {
         id: bookingGolfer.id,
@@ -98,7 +110,12 @@ export async function selectViews(
     .orderBy(desc(bookings.teeTime), desc(bookings.id))
     .$dynamic();
   const rows = page ? await query.limit(fetchLimit(page)).offset(page.offset) : await query;
-  return rows.map((r) => ({ ...r.booking, club: r.club, caddie: r.caddie, golfer: r.golfer }));
+  return rows.map((r) => ({
+    ...r.booking,
+    club: r.club,
+    caddie: withAgeOnly(r.caddie),
+    golfer: r.golfer,
+  }));
 }
 
 export const bookingNotFound = () =>
