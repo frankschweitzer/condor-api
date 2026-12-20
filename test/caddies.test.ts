@@ -252,6 +252,9 @@ describe('GET /caddies/:id', () => {
       yearsExperience: 7,
       ratingAvg: 4.75,
       ratingCount: 8,
+      age: null,
+      handicap: null,
+      trainedAt: null,
     });
   });
 

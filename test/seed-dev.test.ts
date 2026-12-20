@@ -11,6 +11,7 @@ import {
   SEED_GOLFERS,
   teeTimeCandidates,
 } from '../src/scripts/seed-dev-lib.js';
+import { createCaddieInput, operatorUpdateCaddieInput } from '../src/services/caddies.js';
 
 describe('assertSeedTarget (dev-only guard)', () => {
   it.each([
@@ -53,6 +54,17 @@ describe('seed people', () => {
     expect(SEED_CADDIES.some((c) => !c.approve)).toBe(true);
     expect(SEED_GOLFERS.some((g) => !g.approve)).toBe(true);
     expect(SEED_CADDIES.filter((c) => c.approve).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('gives every caddie a valid birth date, handicap and trained-at (BE-27)', () => {
+    for (const c of SEED_CADDIES) {
+      const { name, bio, yearsExperience, birthDate, handicap, trainedAt } = c;
+      expect(
+        createCaddieInput.safeParse({ name, bio, yearsExperience, birthDate, handicap }).success,
+        c.key,
+      ).toBe(true);
+      expect(operatorUpdateCaddieInput.safeParse({ trainedAt }).success, c.key).toBe(true);
+    }
   });
 });
 

@@ -47,6 +47,13 @@ export async function createTestDatabase(): Promise<TestDatabase> {
     name,
     url,
     destroy: async () => {
+      // pool.end() resolves once it has asked its idle connections to close,
+      // not once they have: DROP ... WITH (FORCE) below can still terminate
+      // one mid-close (57P01, admin_shutdown). The pool re-emits that as an
+      // 'error' event, an uncaught exception without a listener, so expect it.
+      handle.pool.on('error', (err: Error & { code?: string }) => {
+        if (err.code !== '57P01') throw err;
+      });
       await handle.close();
       await admin((c) => c.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`));
     },

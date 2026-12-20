@@ -313,8 +313,11 @@ describe('no double-booking (bookings_no_caddie_overlap)', () => {
     );
     const failed = results.filter((r) => r.status === 'rejected');
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    // A loser either sees the winner's row (23P01) or is the victim Postgres's
+    // deadlock check picks while the inserts wait on each other (40P01).
     for (const r of failed) {
-      expect((r.reason as { cause: PgError }).cause).toMatchObject(OVERLAP);
+      const cause = (r.reason as { cause: PgError }).cause;
+      if (cause.code !== '40P01') expect(cause).toMatchObject(OVERLAP);
     }
   });
 });

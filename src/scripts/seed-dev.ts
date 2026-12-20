@@ -9,8 +9,10 @@
 // each run adds a fresh set of bookings. See "Seeding dev" in the README.
 //
 // Secrets: seed passwords live in the gitignored .seed-dev.local.json; the
-// club login comes from SEED_CLUB_EMAIL / SEED_CLUB_PASSWORD in .env. Neither
-// passwords nor tokens are ever printed.
+// club login comes from SEED_CLUB_EMAIL / SEED_CLUB_PASSWORD in .env, and the
+// optional Condor operator login (to set caddies' trained_at) from
+// SEED_OPERATOR_EMAIL / SEED_OPERATOR_PASSWORD. Neither passwords nor tokens
+// are ever printed.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -199,7 +201,12 @@ type Api = ReturnType<typeof createApi>;
 // ---- API shapes (just the fields the seed reads) ----
 
 interface Me {
-  caddie: { id: string } | null;
+  caddie: {
+    id: string;
+    birthDate: string | null;
+    handicap: number | null;
+    trainedAt: string | null;
+  } | null;
   golfer: { id: string } | null;
   club: { id: string } | null;
 }
@@ -253,6 +260,8 @@ interface Ctx {
   api: Api;
   club: PublicClub;
   clubToken: string | null;
+  /** A Condor operator's token, to set trained_at; null without operator credentials. */
+  operatorToken: string | null;
   now: Date;
 }
 
@@ -278,9 +287,22 @@ async function seedCaddie(ctx: Ctx, seed: SeedCaddie, token: string): Promise<Ca
       name: seed.name,
       bio: seed.bio,
       yearsExperience: seed.yearsExperience,
+      birthDate: seed.birthDate,
+      handicap: seed.handicap,
     });
     id = created.id;
     log(`${seed.name}: caddie profile created`);
+  } else if (me.caddie!.birthDate === null || me.caddie!.handicap === null) {
+    // Profiles from before BE-27: fill the new fields once, keep any edits.
+    await api.patch(token, '/caddies/me', {
+      birthDate: me.caddie!.birthDate ?? seed.birthDate,
+      handicap: me.caddie!.handicap ?? seed.handicap,
+    });
+    log(`${seed.name}: birth date and handicap set`);
+  }
+  if (ctx.operatorToken && me.caddie?.trainedAt == null) {
+    await api.patch(ctx.operatorToken, `/internal/caddies/${id}`, { trainedAt: seed.trainedAt });
+    log(`${seed.name}: trained at set (operator)`);
   }
   const affiliations = await api.listAll<Affiliation>(token, '/caddies/me/affiliations');
   let aff = affiliations.find((a) => a.clubId === club.id);
@@ -584,6 +606,11 @@ runCli(async () => {
   if (Boolean(clubEmail) !== Boolean(clubPassword)) {
     throw new Error('Set both SEED_CLUB_EMAIL and SEED_CLUB_PASSWORD, or neither');
   }
+  const operatorEmail = process.env.SEED_OPERATOR_EMAIL;
+  const operatorPassword = process.env.SEED_OPERATOR_PASSWORD;
+  if (Boolean(operatorEmail) !== Boolean(operatorPassword)) {
+    throw new Error('Set both SEED_OPERATOR_EMAIL and SEED_OPERATOR_PASSWORD, or neither');
+  }
 
   console.log(`Seeding ${baseUrl}`);
   const api = createApi(baseUrl);
@@ -619,7 +646,14 @@ runCli(async () => {
       `caddies answer within ${club.caddieResponseWindowMinutes} min)` +
       (clubToken ? ', signed in as the club' : ', no club credentials'),
   );
-  const ctx: Ctx = { api, club, clubToken, now: new Date() };
+  const operatorToken =
+    operatorEmail && operatorPassword
+      ? await firebase.signIn(operatorEmail, operatorPassword)
+      : null;
+  if (!operatorToken) {
+    console.log('No operator credentials: caddies’ trained at is left unset');
+  }
+  const ctx: Ctx = { api, club, clubToken, operatorToken, now: new Date() };
 
   console.log('\nUsers and profiles');
   const caddies: CaddieActor[] = [];

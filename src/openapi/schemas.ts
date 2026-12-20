@@ -16,7 +16,7 @@ import type { ExpireResult } from '../jobs/booking-expiry.js';
 import type { CaddieAffiliationView, ClubAffiliationView } from '../services/affiliations.js';
 import type { AvailabilityView, OccurrenceView } from '../services/availability.js';
 import type { BookingView } from '../services/bookings.js';
-import type { PublicCaddie } from '../services/caddies.js';
+import type { OwnCaddie, PublicCaddie } from '../services/caddies.js';
 import type { ClubDay } from '../services/club-bookings.js';
 import type { ClubSummary, CreatedClub, PublicClub } from '../services/clubs.js';
 import type { DeviceTokenView } from '../services/device-tokens.js';
@@ -87,8 +87,28 @@ export const favoritesResponse = z
   .object({ favoriteCaddieIds: z.array(z.uuid()) })
   .meta({ id: 'FavoriteCaddies' });
 
-/** The caller's own caddie profile, as stored. */
-export const caddie = caddieSelectSchema.meta({ id: 'Caddie' });
+// BE-27: who sees a caddie's birth date. `Caddie` (the caddie themself,
+// operators) and `ClubAffiliationView.caddie` (club admins) carry `birthDate`;
+// every golfer-facing shape (`PublicCaddie`, `AvailableCaddie`,
+// `BookingView.caddie`) carries only `age`.
+
+const age = z
+  .number()
+  .int()
+  .nullable()
+  .describe('Whole years, computed from the birth date today; null without one');
+const caddieBirthDate = z.iso.date().nullable().describe('YYYY-MM-DD');
+const caddieHandicap = z.number().nullable().describe('Handicap index, -10.0 (a +10) to 54.0');
+const caddieTrainedAt = z
+  .string()
+  .nullable()
+  .describe('Where the caddie was trained. Set only by Condor operators');
+const publicCaddieExtras = { age, handicap: caddieHandicap, trainedAt: caddieTrainedAt };
+
+/** The caller's own caddie profile, as stored, plus age. */
+export const caddie = caddieSelectSchema
+  .extend({ birthDate: caddieBirthDate, ...publicCaddieExtras })
+  .meta({ id: 'Caddie' });
 
 export const publicCaddie = caddieSelectSchema
   .pick({
@@ -100,6 +120,7 @@ export const publicCaddie = caddieSelectSchema
     ratingAvg: true,
     ratingCount: true,
   })
+  .extend(publicCaddieExtras)
   .meta({ id: 'PublicCaddie' });
 
 /** The caller's own club, with its booking rules. */
@@ -217,16 +238,23 @@ export const caddieAffiliationPage = pageOf(caddieAffiliationView).meta({
 
 export const clubAffiliationView = affiliationFields
   .extend({
-    caddie: caddieSelectSchema.pick({
-      id: true,
-      name: true,
-      photoUrl: true,
-      bio: true,
-      yearsExperience: true,
-      ratingAvg: true,
-      ratingCount: true,
-      status: true,
-    }),
+    caddie: caddieSelectSchema
+      .pick({
+        id: true,
+        name: true,
+        photoUrl: true,
+        bio: true,
+        yearsExperience: true,
+        ratingAvg: true,
+        ratingCount: true,
+        status: true,
+      })
+      .extend({
+        birthDate: caddieBirthDate.describe(
+          'YYYY-MM-DD. Shown to the club while the caddie is pending or approved; null once removed',
+        ),
+        ...publicCaddieExtras,
+      }),
   })
   .meta({ id: 'ClubAffiliationView' });
 export const clubAffiliationPage = pageOf(clubAffiliationView).meta({ id: 'ClubAffiliationPage' });
@@ -258,6 +286,7 @@ export const availableCaddie = z
     level: z.string().nullable().describe('Club-defined level at this club (A, B, honor…)'),
     ratingAvg: z.number(),
     ratingCount: z.number().int(),
+    ...publicCaddieExtras,
     loopsAtClub: z.number().int(),
     suggestedRateCents: z.number().int().nullable(),
     favorite: z.boolean().describe('In the golfer’s favorites'),
@@ -285,7 +314,7 @@ export const bookingView = bookingSelectSchema
       timezone: z.string(),
       logoUrl: z.string().nullable(),
     }),
-    caddie: golferRef,
+    caddie: golferRef.extend(publicCaddieExtras),
     golfer: golferRef,
   })
   .meta({ id: 'BookingView' });
@@ -346,6 +375,7 @@ const pinned = <T extends true>(): T | undefined => undefined;
 pinned<Check<typeof errorResponse, ErrorBody>>();
 pinned<Check<typeof healthResponse, HealthStatus>>();
 pinned<Check<typeof golfer, GolferView>>();
+pinned<Check<typeof caddie, OwnCaddie>>();
 pinned<Check<typeof publicCaddie, PublicCaddie>>();
 pinned<Check<typeof publicClub, PublicClub>>();
 pinned<Check<typeof clubSummaryPage, Page<ClubSummary>>>();

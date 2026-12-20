@@ -30,6 +30,30 @@ const zipcode = (s: z.ZodString) => s.trim().regex(/^\d{5}(-\d{4})?$/, 'Invalid 
 const httpUrl = () => z.url({ protocol: /^https?$/ });
 const phone = () => z.string().regex(/^\+[1-9]\d{6,14}$/, 'Phone must be E.164, e.g. +14155550123');
 
+/** Handicap index: one decimal, +10.0 (stored -10.0) to 54.0. Golfers and caddies. */
+const handicap = (s: z.ZodNumber) => s.min(-10).max(54).multipleOf(0.1);
+
+/** Youngest a caddie can be (caddies_birth_date_range). */
+export const MIN_CADDIE_AGE = 15;
+
+/** Whole years from `birthDate` (YYYY-MM-DD) to `today` (UTC calendar day). */
+export function ageOn(birthDate: string, today = new Date()): number {
+  const [y, m, d] = birthDate.split('-').map(Number) as [number, number, number];
+  const ty = today.getUTCFullYear();
+  const tm = today.getUTCMonth() + 1;
+  const td = today.getUTCDate();
+  return ty - y - (tm < m || (tm === m && td < d) ? 1 : 0);
+}
+
+const birthDate = () =>
+  z.iso
+    .date({ abort: true })
+    .refine((v) => v >= '1900-01-01', 'Birth date must be on or after 1900-01-01')
+    .refine(
+      (v) => ageOn(v) >= MIN_CADDIE_AGE,
+      `Birth date must be in the past, and at least ${MIN_CADDIE_AGE} years ago`,
+    );
+
 /** Columns the database or server owns; omit them from client-facing schemas. */
 export const serverOwned = { id: true, createdAt: true, updatedAt: true } as const;
 
@@ -73,7 +97,7 @@ export const clubUpdateSchema = createUpdateSchema(clubs, clubRefine);
 const golferRefine = {
   name: nonEmpty,
   zipcode,
-  handicap: (s: z.ZodNumber) => s.min(-10).max(54).multipleOf(0.1),
+  handicap,
   photoUrl: httpUrl,
 };
 export const golferSelectSchema = createSelectSchema(golfers);
@@ -88,6 +112,9 @@ const caddieRefine = {
   yearsExperience: (s: z.ZodNumber) => s.int().min(0).max(80),
   ratingAvg: (s: z.ZodNumber) => s.min(0).max(5),
   ratingCount: (s: z.ZodNumber) => s.int().min(0),
+  birthDate,
+  handicap,
+  trainedAt: (s: z.ZodString) => s.trim().min(1).max(120),
 };
 export const caddieSelectSchema = createSelectSchema(caddies);
 export const caddieInsertSchema = createInsertSchema(caddies, caddieRefine);

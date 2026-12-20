@@ -55,6 +55,11 @@ export interface SeedCaddie {
   approve: boolean;
   /** Club-defined level set on approval (only when the caddie has none yet). */
   level: string | null;
+  /** YYYY-MM-DD. Golfers see only the age computed from it. */
+  birthDate: string;
+  handicap: number;
+  /** Set through the operator-only PATCH /internal/caddies/{id}, with operator credentials. */
+  trainedAt: string;
 }
 
 export interface SeedGolfer {
@@ -80,6 +85,9 @@ export const SEED_CADDIES: readonly SeedCaddie[] = [
     suggestedRateCents: 9000,
     approve: true,
     level: 'A',
+    birthDate: '1991-06-14',
+    handicap: 4.2,
+    trainedAt: 'Pebble Creek Golf Club',
   },
   {
     key: 'caddie-2',
@@ -90,6 +98,9 @@ export const SEED_CADDIES: readonly SeedCaddie[] = [
     suggestedRateCents: 8000,
     approve: true,
     level: 'B',
+    birthDate: '1999-03-02',
+    handicap: 1.8,
+    trainedAt: 'Stanford Golf Course',
   },
   {
     key: 'caddie-3',
@@ -100,6 +111,9 @@ export const SEED_CADDIES: readonly SeedCaddie[] = [
     suggestedRateCents: 7000,
     approve: true,
     level: null,
+    birthDate: '2005-09-21',
+    handicap: 12.5,
+    trainedAt: 'Brookside Municipal',
   },
   {
     key: 'caddie-4',
@@ -110,6 +124,9 @@ export const SEED_CADDIES: readonly SeedCaddie[] = [
     suggestedRateCents: 8500,
     approve: false,
     level: null,
+    birthDate: '1995-11-30',
+    handicap: -1.3,
+    trainedAt: 'Kiawah Island Ocean Course',
   },
 ];
 
