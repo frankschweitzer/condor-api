@@ -34,7 +34,7 @@ const phone = () => z.string().regex(/^\+[1-9]\d{6,14}$/, 'Phone must be E.164, 
 const handicap = (s: z.ZodNumber) => s.min(-10).max(54).multipleOf(0.1);
 
 /** Youngest a caddie can be (caddies_birth_date_range). */
-export const MIN_CADDIE_AGE = 14;
+export const MIN_CADDIE_AGE = 15;
 
 /** Whole years from `birthDate` (YYYY-MM-DD) to `today` (UTC calendar day). */
 export function ageOn(birthDate: string, today = new Date()): number {

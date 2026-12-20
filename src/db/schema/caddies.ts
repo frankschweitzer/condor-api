@@ -34,11 +34,11 @@ export const caddies = pgTable(
     check('caddies_years_experience_nonnegative', sql`${t.yearsExperience} >= 0`),
     check('caddies_rating_avg_range', sql`${t.ratingAvg} between 0 and 5`),
     check('caddies_rating_count_nonnegative', sql`${t.ratingCount} >= 0`),
-    // At least 14 years old. current_date is checked on write only, which is
+    // At least 15 years old. current_date is checked on write only, which is
     // all this needs: a valid birth date stays valid as time passes.
     check(
       'caddies_birth_date_range',
-      sql`${t.birthDate} between date '1900-01-01' and current_date - interval '14 years'`,
+      sql`${t.birthDate} between date '1900-01-01' and current_date - interval '15 years'`,
     ),
     check('caddies_handicap_range', sql`${t.handicap} between -10 and 54`),
     check('caddies_trained_at_length', sql`char_length(${t.trainedAt}) between 1 and 120`),

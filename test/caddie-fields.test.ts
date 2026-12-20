@@ -144,7 +144,8 @@ describe('POST/PATCH /caddies/me: birthDate and handicap', () => {
     ['tomorrow', yearsAgo(0, 1)],
     ['today', yearsAgo(0)],
     ['13 years ago', yearsAgo(13)],
-    ['a day short of 14', yearsAgo(14, 1)],
+    ['14 years ago', yearsAgo(14)],
+    ['a day short of 15', yearsAgo(15, 1)],
     ['before 1900', '1899-12-31'],
     ['not a date', '30/11/1995'],
     ['an impossible date', '1995-02-30'],
@@ -155,8 +156,8 @@ describe('POST/PATCH /caddies/me: birthDate and handicap', () => {
     expect(fields(res)).toContain('birthDate');
   });
 
-  it('accepts a 14th birthday today and 1900-01-01', async () => {
-    for (const birthDate of [yearsAgo(14), '1900-01-01']) {
+  it('accepts a 15th birthday today and 1900-01-01', async () => {
+    for (const birthDate of [yearsAgo(15), '1900-01-01']) {
       const { token } = await newUser();
       const res = await postMe(token, { name: 'Edge', birthDate });
       expect(res.status, birthDate).toBe(201);
@@ -398,7 +399,7 @@ describe('who sees the birth date', () => {
 describe('caddies table checks', () => {
   it.each([
     ['a future birth date', { birthDate: yearsAgo(0, 1) }],
-    ['a 10-year-old', { birthDate: yearsAgo(10) }],
+    ['a 14-year-old', { birthDate: yearsAgo(14) }],
     ['handicap above 54', { handicap: 54.5 }],
     ['handicap below -10', { handicap: -10.5 }],
     ['an empty trained_at', { trainedAt: '' }],

@@ -716,7 +716,7 @@
         },
         "caddies_birth_date_range": {
           "name": "caddies_birth_date_range",
-          "value": "\"caddies\".\"birth_date\" between date '1900-01-01' and current_date - interval '14 years'"
+          "value": "\"caddies\".\"birth_date\" between date '1900-01-01' and current_date - interval '15 years'"
         },
         "caddies_handicap_range": {
           "name": "caddies_handicap_range",
