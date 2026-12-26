@@ -143,6 +143,14 @@ describe('POST /internal/clubs: creating a club', () => {
     expect(fake.accounts.size).toBe(0);
   });
 
+  it('422 when the last tee is before the first (against the defaults), and creates nothing', async () => {
+    const body = clubBody({ firstTeeMinutes: 1000 }); // default last tee: 960
+    const res = await createClub(body);
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('last_tee_before_first_tee');
+    expect(accountFor(body.email)).toBeUndefined();
+  });
+
   it('ignores server-owned fields in the body', async () => {
     const id = randomUUID();
     const res = await createClub(clubBody({ userId: randomUUID(), id }));

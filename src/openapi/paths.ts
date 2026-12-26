@@ -386,9 +386,13 @@ const routes: Route[] = [
     path: '/clubs/me',
     tag: 'Clubs',
     summary: 'Update the club’s profile and/or booking rules',
+    description:
+      'Tee times run from `firstTeeMinutes` to `lastTeeMinutes` (minutes after local midnight) ' +
+      'every `teeIntervalMinutes`. 422 `last_tee_before_first_tee` when the last would end up ' +
+      'before the first. Existing bookings are never changed.',
     body: updateClubInput,
     ok: [{ status: 200, description: 'The club', schema: r.club }],
-    errors: INPUT_ROLE,
+    errors: [...INPUT_ROLE, 422],
   },
   {
     method: 'get',
@@ -484,6 +488,10 @@ const routes: Route[] = [
     path: '/bookings',
     tag: 'Bookings',
     summary: 'Golfer: request a caddie for a tee time',
+    description:
+      '`teeTime` must be one of the club’s tee times in its timezone: `firstTeeMinutes` + n × ' +
+      '`teeIntervalMinutes`, no later than `lastTeeMinutes`, on the whole minute. Otherwise 422 ' +
+      '`tee_time_not_offered`.',
     body: createBookingInput,
     ok: [
       { status: 201, description: 'New `requested` booking', schema: r.booking },
@@ -549,7 +557,7 @@ const routes: Route[] = [
     description: 'Needs a Firebase ID token with the custom claim `role: operator`.',
     body: createClubInput,
     ok: [{ status: 201, description: 'The club and its login', schema: r.createdClub }],
-    errors: [400, 401, 403, 409],
+    errors: [400, 401, 403, 409, 422],
   },
   {
     method: 'patch',

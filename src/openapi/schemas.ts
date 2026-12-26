@@ -136,6 +136,9 @@ export const publicClub = clubSelectSchema
     logoUrl: true,
     caddieResponseWindowMinutes: true,
     defaultRoundMinutes: true,
+    firstTeeMinutes: true,
+    lastTeeMinutes: true,
+    teeIntervalMinutes: true,
   })
   .meta({ id: 'PublicClub' });
 

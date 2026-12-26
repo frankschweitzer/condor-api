@@ -65,8 +65,8 @@ export const userUpdateSchema = createUpdateSchema(users, userRefine);
 
 // ---- clubs ----
 /**
- * Bounds for a club's booking rules (minutes / loops). Postgres only checks
- * > 0; these keep values in a range a caddie program can actually run with.
+ * Bounds for a club's booking rules (minutes / loops). For the first three
+ * Postgres only checks > 0; these keep values in a range a caddie program can actually run with.
  */
 export const clubRuleBounds = {
   // From 5 minutes to 2 days for a caddie to accept a request.
@@ -75,6 +75,10 @@ export const clubRuleBounds = {
   defaultRoundMinutes: { min: 60, max: 480 },
   // A caddie can carry at most a few loops in one day.
   maxLoopsPerCaddiePerDay: { min: 1, max: 4 },
+  // Minutes after local midnight, 0:00 to 23:59 (same bounds in Postgres).
+  firstTeeMinutes: { min: 0, max: 1439 },
+  lastTeeMinutes: { min: 0, max: 1439 },
+  teeIntervalMinutes: { min: 1, max: 60 },
 } as const;
 const bounded = (key: keyof typeof clubRuleBounds) => (s: z.ZodNumber) =>
   s.int().min(clubRuleBounds[key].min).max(clubRuleBounds[key].max);
@@ -88,6 +92,9 @@ const clubRefine = {
   caddieResponseWindowMinutes: bounded('caddieResponseWindowMinutes'),
   defaultRoundMinutes: bounded('defaultRoundMinutes'),
   maxLoopsPerCaddiePerDay: bounded('maxLoopsPerCaddiePerDay'),
+  firstTeeMinutes: bounded('firstTeeMinutes'),
+  lastTeeMinutes: bounded('lastTeeMinutes'),
+  teeIntervalMinutes: bounded('teeIntervalMinutes'),
 };
 export const clubSelectSchema = createSelectSchema(clubs);
 export const clubInsertSchema = createInsertSchema(clubs, clubRefine);

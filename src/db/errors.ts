@@ -18,6 +18,12 @@ export function isCaddieDoubleBooked(err: unknown): boolean {
   return pg?.code === '23P01' && pg.constraint === 'bookings_no_caddie_overlap';
 }
 
+/** SQLSTATE 23514 from clubs_last_tee_not_before_first (BE-28): the club's last tee is before its first. */
+export function isTeeTimesInverted(err: unknown): boolean {
+  const pg = pgErrorOf(err);
+  return pg?.code === '23514' && pg.constraint === 'clubs_last_tee_not_before_first';
+}
+
 /** SQLSTATE 23505 (unique_violation), optionally on one named constraint. */
 export function isUniqueViolation(err: unknown, constraint?: string): boolean {
   const pg = pgErrorOf(err);

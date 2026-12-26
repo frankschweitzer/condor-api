@@ -379,6 +379,21 @@
             "minimum": -2147483648,
             "maximum": 2147483647
           },
+          "firstTeeMinutes": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          },
+          "lastTeeMinutes": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          },
+          "teeIntervalMinutes": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -399,6 +414,9 @@
           "caddieResponseWindowMinutes",
           "defaultRoundMinutes",
           "maxLoopsPerCaddiePerDay",
+          "firstTeeMinutes",
+          "lastTeeMinutes",
+          "teeIntervalMinutes",
           "createdAt",
           "updatedAt"
         ]
@@ -1286,6 +1304,21 @@
             "type": "integer",
             "minimum": -2147483648,
             "maximum": 2147483647
+          },
+          "firstTeeMinutes": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          },
+          "lastTeeMinutes": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          },
+          "teeIntervalMinutes": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
           }
         },
         "required": [
@@ -1296,7 +1329,10 @@
           "timezone",
           "logoUrl",
           "caddieResponseWindowMinutes",
-          "defaultRoundMinutes"
+          "defaultRoundMinutes",
+          "firstTeeMinutes",
+          "lastTeeMinutes",
+          "teeIntervalMinutes"
         ]
       },
       "ClubMembershipPage": {
@@ -4002,6 +4038,7 @@
           "Clubs"
         ],
         "summary": "Update the club’s profile and/or booking rules",
+        "description": "Tee times run from `firstTeeMinutes` to `lastTeeMinutes` (minutes after local midnight) every `teeIntervalMinutes`. 422 `last_tee_before_first_tee` when the last would end up before the first. Existing bookings are never changed.",
         "security": [
           {
             "firebase": []
@@ -4053,6 +4090,21 @@
                     ],
                     "minimum": 1,
                     "maximum": 4
+                  },
+                  "firstTeeMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1439
+                  },
+                  "lastTeeMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1439
+                  },
+                  "teeIntervalMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60
                   }
                 },
                 "additionalProperties": false
@@ -4093,6 +4145,16 @@
           },
           "403": {
             "description": "The caller lacks the role or relationship this needs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Well-formed, but the values don’t make sense together (see `code`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5022,6 +5084,7 @@
           "Bookings"
         ],
         "summary": "Golfer: request a caddie for a tee time",
+        "description": "`teeTime` must be one of the club’s tee times in its timezone: `firstTeeMinutes` + n × `teeIntervalMinutes`, no later than `lastTeeMinutes`, on the whole minute. Otherwise 422 `tee_time_not_offered`.",
         "security": [
           {
             "firebase": []
@@ -6016,6 +6079,21 @@
                     "minimum": 1,
                     "maximum": 4
                   },
+                  "firstTeeMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1439
+                  },
+                  "lastTeeMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1439
+                  },
+                  "teeIntervalMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60
+                  },
                   "email": {
                     "type": "string"
                   }
@@ -6074,6 +6152,16 @@
           },
           "409": {
             "description": "Conflicts with the current state (see `code`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Well-formed, but the values don’t make sense together (see `code`)",
             "content": {
               "application/json": {
                 "schema": {

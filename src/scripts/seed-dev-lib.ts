@@ -3,6 +3,7 @@
 // network or filesystem here, so test/seed-dev.test.ts can cover all of it.
 import { randomBytes } from 'node:crypto';
 import { fromLocalParts, toLocalParts } from '../services/recurrence.js';
+import { isOfferedTeeTime, teeSlotMinutes, type TeeTimeRules } from '../services/tee-times.js';
 
 // ---- Target guard ----
 
@@ -225,12 +226,6 @@ export function ensurePassword(
 
 const MINUTE_MS = 60_000;
 
-/** The first whole `step`-minute mark at or after `at`. */
-export function ceilToMinutes(at: Date, step: number): Date {
-  const ms = step * MINUTE_MS;
-  return new Date(Math.ceil(at.getTime() / ms) * ms);
-}
-
 export const addMinutes = (at: Date, minutes: number): Date =>
   new Date(at.getTime() + minutes * MINUTE_MS);
 
@@ -261,25 +256,55 @@ export function localTimeOn(
 /** The daily availability window every approved seed caddie publishes (club-local). */
 export const DAILY_WINDOW = { start: { hour: 5, minute: 30 }, end: { hour: 21, minute: 0 } };
 
+/** What the seed needs to know about a club to pick tee times it offers. */
+export type SeedClub = TeeTimeRules & { timezone: string; defaultRoundMinutes: number };
+
+/** The club's tee times `dayOffset` club-local days after `now`'s day. */
+function teeTimesOn(now: Date, club: SeedClub, dayOffset: number): Date[] {
+  return (
+    teeSlotMinutes(club)
+      .map((m) => localTimeOn(now, club.timezone, dayOffset, Math.floor(m / 60), m % 60))
+      // A slot inside a spring-forward gap doesn't exist that day.
+      .filter((t) => isOfferedTeeTime(t, club))
+  );
+}
+
+/** Future bookings are at least this far apart, to spread them (and the API calls) out. */
+const CANDIDATE_STEP_MINUTES = 30;
+
 /**
  * Candidate tee times for the future bookings: `days` days starting tomorrow,
- * on the half hour from 07:00, last one early enough that the round ends by
- * the daily window's end. Ordered day by day, so earlier days fill first.
+ * the club's tee times thinned to at least half an hour apart, with the whole
+ * round inside the daily window. Ordered day by day, so earlier days fill first.
  */
-export function teeTimeCandidates(
-  now: Date,
-  timeZone: string,
-  roundMinutes: number,
-  days = 4,
-): Date[] {
-  const endMinutes = DAILY_WINDOW.end.hour * 60 + DAILY_WINDOW.end.minute;
+export function teeTimeCandidates(now: Date, club: SeedClub, days = 4): Date[] {
+  const { start, end } = DAILY_WINDOW;
   const out: Date[] = [];
   for (let day = 1; day <= days; day++) {
-    for (let m = 7 * 60; m + roundMinutes <= endMinutes; m += 30) {
-      out.push(localTimeOn(now, timeZone, day, Math.floor(m / 60), m % 60));
+    const opens = localTimeOn(now, club.timezone, day, start.hour, start.minute);
+    const closes = localTimeOn(now, club.timezone, day, end.hour, end.minute);
+    for (const t of teeTimesOn(now, club, day)) {
+      if (t < opens || addMinutes(t, club.defaultRoundMinutes) > closes) continue;
+      const last = out.at(-1);
+      if (last && t < addMinutes(last, CANDIDATE_STEP_MINUTES)) continue;
+      out.push(t);
     }
   }
   return out;
+}
+
+/**
+ * The club tee time to book, check in to and complete right now: 5 to 58
+ * minutes out (it must still be in the future, and check-in opens 60 minutes
+ * before), the one nearest 45. Undefined when the club has none then.
+ */
+export function checkInTeeTime(now: Date, club: SeedClub): Date | undefined {
+  const target = addMinutes(now, 45).getTime();
+  const distance = (t: Date) => Math.abs(t.getTime() - target);
+  return [0, 1] // tomorrow too: `now` may be just before midnight
+    .flatMap((day) => teeTimesOn(now, club, day))
+    .filter((t) => t >= addMinutes(now, 5) && t <= addMinutes(now, 58))
+    .sort((a, b) => distance(a) - distance(b))[0];
 }
 
 /** "Tue Dec 8, 07:30" in the club's timezone, for the summary. */
