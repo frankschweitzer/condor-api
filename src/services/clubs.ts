@@ -147,6 +147,9 @@ const clubProfileFields = {
   caddieResponseWindowMinutes: true,
   defaultRoundMinutes: true,
   maxLoopsPerCaddiePerDay: true,
+  firstTeeMinutes: true,
+  lastTeeMinutes: true,
+  teeIntervalMinutes: true,
 } as const;
 
 /**
@@ -172,6 +175,9 @@ export type PublicClub = Pick<
   | 'logoUrl'
   | 'caddieResponseWindowMinutes'
   | 'defaultRoundMinutes'
+  | 'firstTeeMinutes'
+  | 'lastTeeMinutes'
+  | 'teeIntervalMinutes'
 >;
 
 const publicColumns = {
@@ -183,6 +189,9 @@ const publicColumns = {
   logoUrl: clubs.logoUrl,
   caddieResponseWindowMinutes: clubs.caddieResponseWindowMinutes,
   defaultRoundMinutes: clubs.defaultRoundMinutes,
+  firstTeeMinutes: clubs.firstTeeMinutes,
+  lastTeeMinutes: clubs.lastTeeMinutes,
+  teeIntervalMinutes: clubs.teeIntervalMinutes,
 };
 
 export async function getClub(db: Db, clubId: string): Promise<Club> {
@@ -197,7 +206,12 @@ export async function getPublicClub(db: Db, clubId: string): Promise<PublicClub>
   return club;
 }
 
-/** Apply a validated PATCH /clubs/me body to the club and return the updated row. */
+/**
+ * Apply a validated PATCH /clubs/me body to the club and return the updated row.
+ * A last tee before the first (after merging with the stored values) is 422
+ * `last_tee_before_first_tee`, from the database check via errorHandler.
+ * Existing bookings are never touched or rechecked.
+ */
 export async function updateClub(
   db: Db,
   clubId: string,

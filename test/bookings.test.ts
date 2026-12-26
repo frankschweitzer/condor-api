@@ -225,7 +225,7 @@ describe('POST /bookings', () => {
   });
 
   it('many golfers racing (overlapping tee times): exactly one wins, all others 409', async () => {
-    const s = await scenario();
+    const s = await scenario({ teeIntervalMinutes: 4 });
     const rivals = await Promise.all(Array.from({ length: 8 }, () => activeGolferAt(s.club.id)));
     // Staggered within the hold, so every pair overlaps but none is identical.
     const results = await Promise.all(

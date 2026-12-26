@@ -19,6 +19,7 @@ import { AppError, NotFoundError, UnprocessableError } from '../http/errors.js';
 import { withAgeOnly } from './caddies.js';
 import { fetchLimit, pageQuery, toPage, type Page } from '../http/pagination.js';
 import { assertActiveMember } from './memberships.js';
+import { isOfferedTeeTime } from './tee-times.js';
 import { checkCaddieAvailability, holdEndsAt, type UnavailableReason } from './search.js';
 
 // Booking requests (BE-17). A golfer who is an active member of a club asks a
@@ -197,7 +198,8 @@ async function findOwnDuplicate(
 /**
  * POST /bookings. Checks, in order:
  *   404 `club_not_found`; 403 `membership_required` (BE-14, active members
- *   only); 422 `tee_time_in_past`; 422 `cannot_book_self` (the search hides a
+ *   only); 422 `tee_time_in_past`; 422 `tee_time_not_offered` (not one of
+ *   the club's tee times, BE-28); 422 `cannot_book_self` (the search hides a
  *   golfer's own caddie profile); then BE-16's availability rules, each with
  *   its own code (see `refusals`).
  * Then inserts a `requested` booking with ends_at = holdEndsAt() (round +
@@ -215,12 +217,30 @@ export async function createBookingRequest(
 ): Promise<CreateBookingResult> {
   const club = await db.query.clubs.findFirst({
     where: eq(clubs.id, input.clubId),
-    columns: { id: true, defaultRoundMinutes: true, caddieResponseWindowMinutes: true },
+    columns: {
+      id: true,
+      timezone: true,
+      defaultRoundMinutes: true,
+      caddieResponseWindowMinutes: true,
+      firstTeeMinutes: true,
+      lastTeeMinutes: true,
+      teeIntervalMinutes: true,
+    },
   });
   if (!club) throw new NotFoundError('Club not found', { code: 'club_not_found' });
   await assertActiveMember(db, golferId, club.id);
   if (input.teeTime <= now) {
     throw new UnprocessableError('teeTime must be in the future', { code: 'tee_time_in_past' });
+  }
+  if (!isOfferedTeeTime(input.teeTime, club)) {
+    // The club may have changed its tee times since: a retry still gets its booking.
+    const own = await findOwnDuplicate(db, golferId, input);
+    if (own) return { booking: own, created: false };
+    const { timezone, firstTeeMinutes, lastTeeMinutes, teeIntervalMinutes } = club;
+    throw new UnprocessableError('The club does not offer that tee time', {
+      code: 'tee_time_not_offered',
+      details: { timezone, firstTeeMinutes, lastTeeMinutes, teeIntervalMinutes },
+    });
   }
   await assertNotOwnCaddieProfile(db, golferId, input.caddieId);
 

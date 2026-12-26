@@ -1,6 +1,12 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
-import { isCaddieDoubleBooked } from '../db/errors.js';
-import { AppError, BadRequestError, ConflictError, NotFoundError } from '../http/errors.js';
+import { isCaddieDoubleBooked, isTeeTimesInverted } from '../db/errors.js';
+import {
+  AppError,
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+  UnprocessableError,
+} from '../http/errors.js';
 
 export const notFound: RequestHandler = (req, _res, next) => {
   next(new NotFoundError(`No route for ${req.method} ${req.path}`));
@@ -13,6 +19,14 @@ function toAppError(err: unknown): AppError | undefined {
   if (isCaddieDoubleBooked(err)) {
     return new ConflictError('Caddie is not available for that time', {
       code: 'caddie_unavailable',
+      cause: err,
+    });
+  }
+  // Postgres checks the merged row, so this covers a PATCH of only one of the
+  // two, two PATCHes racing, and onboarding with just one set (BE-28).
+  if (isTeeTimesInverted(err)) {
+    return new UnprocessableError('The last tee time must not be before the first tee time', {
+      code: 'last_tee_before_first_tee',
       cause: err,
     });
   }

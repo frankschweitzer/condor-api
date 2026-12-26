@@ -82,6 +82,9 @@ describe('GET /clubs/me', () => {
       caddieResponseWindowMinutes: 120,
       defaultRoundMinutes: 270,
       maxLoopsPerCaddiePerDay: null,
+      firstTeeMinutes: 480,
+      lastTeeMinutes: 960,
+      teeIntervalMinutes: 10,
     });
   });
 });
@@ -160,6 +163,12 @@ describe('PATCH /clubs/me', () => {
     ['maxLoopsPerCaddiePerDay', 0],
     ['maxLoopsPerCaddiePerDay', clubRuleBounds.maxLoopsPerCaddiePerDay.max + 1],
     ['maxLoopsPerCaddiePerDay', 1.5],
+    ['firstTeeMinutes', -1],
+    ['firstTeeMinutes', null],
+    ['lastTeeMinutes', 1440],
+    ['lastTeeMinutes', 600.5],
+    ['teeIntervalMinutes', 0],
+    ['teeIntervalMinutes', 61],
     ['name', '   '],
     ['name', null],
     ['zipcode', 'nope'],
@@ -173,6 +182,42 @@ describe('PATCH /clubs/me', () => {
     expect(fields(res)).toEqual([field]);
     const after = await testDb.db.query.clubs.findFirst({ where: eq(clubs.id, clubId) });
     expect(after).toEqual(before);
+  });
+
+  it('updates the tee times, alone or together; first = last is allowed', async () => {
+    const all = await patchMe({
+      firstTeeMinutes: 420,
+      lastTeeMinutes: 1000,
+      teeIntervalMinutes: 8,
+    });
+    expect(all.status).toBe(200);
+    expect(all.body).toMatchObject({
+      firstTeeMinutes: 420,
+      lastTeeMinutes: 1000,
+      teeIntervalMinutes: 8,
+    });
+    const one = await patchMe({ lastTeeMinutes: 420 });
+    expect(one.status).toBe(200);
+    expect(one.body).toMatchObject({ firstTeeMinutes: 420, lastTeeMinutes: 420 });
+  });
+
+  it('422 last_tee_before_first_tee against the merged values, and changes nothing', async () => {
+    await patchMe({ firstTeeMinutes: 480, lastTeeMinutes: 960, teeIntervalMinutes: 10 });
+    const before = await testDb.db.query.clubs.findFirst({ where: eq(clubs.id, clubId) });
+    for (const body of [
+      { firstTeeMinutes: 961 },
+      { lastTeeMinutes: 479, name: 'Not saved' },
+      { firstTeeMinutes: 700, lastTeeMinutes: 699 },
+    ]) {
+      const res = await patchMe(body);
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('last_tee_before_first_tee');
+    }
+    const after = await testDb.db.query.clubs.findFirst({ where: eq(clubs.id, clubId) });
+    expect(after).toEqual(before);
+    // Past the stored last tee, but fine once both move.
+    const both = await patchMe({ firstTeeMinutes: 1000, lastTeeMinutes: 1100 });
+    expect(both.status).toBe(200);
   });
 
   it('400 for unknown or server-owned fields (userId, id), naming them', async () => {
@@ -219,6 +264,9 @@ describe('GET /clubs/:id', () => {
           'logoUrl',
           'caddieResponseWindowMinutes',
           'defaultRoundMinutes',
+          'firstTeeMinutes',
+          'lastTeeMinutes',
+          'teeIntervalMinutes',
         ].sort(),
       );
       expect(res.body.id).toBe(clubId);

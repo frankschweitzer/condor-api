@@ -20,7 +20,7 @@ import { runCli } from './cli.js';
 import {
   addMinutes,
   assertSeedTarget,
-  ceilToMinutes,
+  checkInTeeTime,
   DAILY_WINDOW,
   DEV_API_URL,
   DEV_FIREBASE_INIT_URL,
@@ -216,6 +216,9 @@ interface PublicClub {
   timezone: string;
   caddieResponseWindowMinutes: number;
   defaultRoundMinutes: number;
+  firstTeeMinutes: number;
+  lastTeeMinutes: number;
+  teeIntervalMinutes: number;
 }
 interface Affiliation {
   id: string;
@@ -408,6 +411,8 @@ interface Outcome {
   golfer: string;
   caddie: string;
   note?: string;
+  /** Why the scenario was left out this run; not a failure. */
+  skipped?: string;
   error?: string;
 }
 
@@ -448,19 +453,29 @@ async function book(ctx: Ctx, golfer: GolferActor, caddie: CaddieActor, teeTime:
   });
 }
 
-/** A round ~45 minutes out: book, accept, check in, complete, review both ways. */
+/** A round at the club tee time nearest 45 minutes out: book, accept, check in, complete, review both ways. */
 async function completedRound(
   ctx: Ctx,
   golfer: GolferActor,
   caddies: CaddieActor[],
 ): Promise<Outcome> {
-  const { api, club, now } = ctx;
-  const teeTime = ceilToMinutes(addMinutes(now, 45), 5);
+  const { api, club } = ctx;
+  // The clock now, not ctx.now: signing everyone in may have taken a while.
+  const teeTime = checkInTeeTime(new Date(), club);
+  if (!teeTime) {
+    return {
+      scenario: 'completed + reviews',
+      golfer: golfer.seed.name,
+      caddie: '-',
+      skipped:
+        'no club tee time in the next hour to check in to; rerun during the club’s tee times',
+    };
+  }
   let caddie: CaddieActor | undefined;
   for (const c of caddies) {
     let ids = await availableCaddieIds(ctx, golfer, teeTime);
     if (!ids.has(c.id)) {
-      // Outside the daily window (late in the day): a one-off window just for this round.
+      // Round ends outside the daily window (late in the day): a one-off window just for this round.
       await api.post(c.token, '/caddies/me/availability', {
         clubId: club.id,
         startAt: addMinutes(teeTime, -15).toISOString(),
@@ -554,7 +569,7 @@ async function seedBookings(
 ): Promise<Outcome[]> {
   const g = (i: number) => golfers[i % golfers.length]!;
   const c = (i: number) => caddies[i % caddies.length]!;
-  const candidates = teeTimeCandidates(ctx.now, ctx.club.timezone, ctx.club.defaultRoundMinutes);
+  const candidates = teeTimeCandidates(ctx.now, ctx.club);
   const taken = new Set<string>();
   const outcomes: Outcome[] = [];
   const run = async (
@@ -700,8 +715,10 @@ runCli(async () => {
       const when = o.booking ? formatLocal(new Date(o.booking.teeTime), tz) : '';
       const line = o.error
         ? `  ${o.scenario.padEnd(20)} FAILED: ${o.error}`
-        : `  ${o.scenario.padEnd(20)} ${o.booking!.status.padEnd(10)} ${when.padEnd(18)} ` +
-          `${o.golfer} → ${o.caddie}${o.note ? ` (${o.note})` : ''}`;
+        : o.skipped
+          ? `  ${o.scenario.padEnd(20)} skipped: ${o.skipped}`
+          : `  ${o.scenario.padEnd(20)} ${o.booking!.status.padEnd(10)} ${when.padEnd(18)} ` +
+            `${o.golfer} → ${o.caddie}${o.note ? ` (${o.note})` : ''}`;
       console.log(line);
     }
     if (outcomes.some((o) => o.booking?.status === 'requested')) {

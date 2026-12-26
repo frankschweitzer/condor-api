@@ -22,11 +22,22 @@ export const clubs = pgTable(
     caddieResponseWindowMinutes: integer().notNull().default(120),
     defaultRoundMinutes: integer().notNull().default(270),
     maxLoopsPerCaddiePerDay: integer(), // null = no limit
+    // Tee times golfers can book (BE-28): every tee_interval_minutes from the
+    // first tee to the last, same every day. Minutes after local midnight, wall
+    // clock. Checked when a booking is created, never against existing ones.
+    firstTeeMinutes: integer().notNull().default(480), // 8:00 AM
+    lastTeeMinutes: integer().notNull().default(960), // 4:00 PM
+    teeIntervalMinutes: integer().notNull().default(10),
     ...timestamps,
   },
   (t) => [
     check('clubs_response_window_positive', sql`${t.caddieResponseWindowMinutes} > 0`),
     check('clubs_default_round_positive', sql`${t.defaultRoundMinutes} > 0`),
     check('clubs_max_loops_positive', sql`${t.maxLoopsPerCaddiePerDay} > 0`),
+    check('clubs_first_tee_range', sql`${t.firstTeeMinutes} between 0 and 1439`),
+    check('clubs_last_tee_range', sql`${t.lastTeeMinutes} between 0 and 1439`),
+    // The errorHandler turns a violation of this one into a 422 (isTeeTimesInverted).
+    check('clubs_last_tee_not_before_first', sql`${t.lastTeeMinutes} >= ${t.firstTeeMinutes}`),
+    check('clubs_tee_interval_range', sql`${t.teeIntervalMinutes} between 1 and 60`),
   ],
 );

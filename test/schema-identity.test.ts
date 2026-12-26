@@ -80,6 +80,9 @@ describe('clubs', () => {
       caddieResponseWindowMinutes: 120,
       defaultRoundMinutes: 270,
       maxLoopsPerCaddiePerDay: null,
+      firstTeeMinutes: 480,
+      lastTeeMinutes: 960,
+      teeIntervalMinutes: 10,
       logoUrl: null,
     });
   });
@@ -104,6 +107,18 @@ describe('clubs', () => {
       testDb.db.update(clubs).set({ maxLoopsPerCaddiePerDay: 0 }).where(eq(clubs.id, club.id)),
     );
     expect(err).toMatchObject({ code: '23514', constraint: 'clubs_max_loops_positive' });
+  });
+
+  it.each([
+    [{ firstTeeMinutes: -1 }, 'clubs_first_tee_range'],
+    [{ lastTeeMinutes: 1440 }, 'clubs_last_tee_range'],
+    [{ firstTeeMinutes: 961 }, 'clubs_last_tee_not_before_first'],
+    [{ teeIntervalMinutes: 0 }, 'clubs_tee_interval_range'],
+    [{ teeIntervalMinutes: 61 }, 'clubs_tee_interval_range'],
+  ])('rejects tee times %j', async (values, constraint) => {
+    const club = await newClub();
+    const err = await pgError(testDb.db.update(clubs).set(values).where(eq(clubs.id, club.id)));
+    expect(err).toMatchObject({ code: '23514', constraint });
   });
 
   it('refuses to delete the login of a club', async () => {
